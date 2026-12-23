@@ -1,0 +1,29 @@
+[
+  {
+    "id": "pr-97",
+    "commit": "c2555ae8891c39ae16c9dec95954d1bd8ed6c032",
+    "expect": "regression",
+    "repairedBy": "c22dd02796dd275bd90cd68097e6c9b263b51c6b"
+  },
+  {
+    "id": "pr-122",
+    "commit": "1edcc6a469cd37711851796fc96949587debbdf5",
+    "expect": "regression",
+    "repairedBy": "c22dd02796dd275bd90cd68097e6c9b263b51c6b"
+  },
+  {
+    "id": "pr-111",
+    "commit": "1abb1934f442948b0e708c28106e7f8929f00431",
+    "expect": "clean"
+  },
+  {
+    "id": "pr-120",
+    "commit": "2f09b848744452f64aef04fcd493dd49defb6697",
+    "expect": "clean"
+  },
+  {
+    "id": "pr-145",
+    "commit": "d25503d1d4ed5d653404cb62c90b231b767bceea",
+    "expect": "clean"
+  }
+]

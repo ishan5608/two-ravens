@@ -1,0 +1,51 @@
+[
+  {
+    "id": "pr-97",
+    "commit": "c2555ae8891c39ae16c9dec95954d1bd8ed6c032",
+    "probe": "omd_update_keyword.py",
+    "expect": "changed",
+    "why": "Merged regression: a public parameter was renamed, so other=1 now collides with it"
+  },
+  {
+    "id": "pr-122",
+    "commit": "1edcc6a469cd37711851796fc96949587debbdf5",
+    "probe": "lri_update_keyword.py",
+    "expect": "changed",
+    "why": "Merged regression: same mistake in LRI"
+  },
+  {
+    "id": "pr-97-ordinary-use",
+    "commit": "c2555ae8891c39ae16c9dec95954d1bd8ed6c032",
+    "probe": "omd_update_plain.py",
+    "expect": "same",
+    "why": "Ordinary calls still work, which is why the test suite stayed green"
+  },
+  {
+    "id": "pr-146",
+    "commit": "c22dd02796dd275bd90cd68097e6c9b263b51c6b",
+    "probe": "omd_update_keyword.py",
+    "expect": "changed",
+    "why": "The announced repair: a real change, but an intended one"
+  },
+  {
+    "id": "pr-111",
+    "commit": "1abb1934f442948b0e708c28106e7f8929f00431",
+    "probe": "deferred_line_ne.py",
+    "expect": "same",
+    "why": "Clean refactor of __ne__"
+  },
+  {
+    "id": "pr-120",
+    "commit": "2f09b848744452f64aef04fcd493dd49defb6697",
+    "probe": "url_to_text.py",
+    "expect": "same",
+    "why": "Clean refactor: slices became startswith"
+  },
+  {
+    "id": "pr-145",
+    "commit": "d25503d1d4ed5d653404cb62c90b231b767bceea",
+    "probe": "jsonl_iterate.py",
+    "expect": "same",
+    "why": "Clean refactor: loop became yield from"
+  }
+]
