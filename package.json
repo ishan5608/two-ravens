@@ -9,6 +9,7 @@
   },
   "scripts": {
     "review": "node src/cli.ts review",
+    "resume": "node src/cli.ts resume",
     "prove": "node src/cli.ts prove",
     "cases": "node src/cases.ts",
     "blind": "node src/blind.ts",
