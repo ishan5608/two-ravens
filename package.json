@@ -21,7 +21,7 @@
     "typescript": "^6.0.3"
   },
   "dependencies": {
-    "@future-agi/omega-core": "1.9.0",
+    "@future-agi/omega-core": "1.15.3",
     "zod": "4.6.7"
   }
 }
