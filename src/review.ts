@@ -53,6 +53,8 @@ export interface Review {
   unreached: Place[];
   /** False when the agent stopped without calling report: the review is then incomplete. */
   finished: boolean;
+  /** A limit of this review that the reader has to know. */
+  note?: string;
   tokens: number;
   modelCalls: number;
 }
@@ -200,6 +202,7 @@ export async function review(comparison: Comparison, description: string, option
     unreported: receipts.flatMap((receipt, i) => (receipt.verdict === "changed" && !reported.has(i + 1) ? [i + 1] : [])),
     unreached: unreached(),
     finished: findings !== undefined,
+    ...(comparison.note ? { note: comparison.note } : {}),
     tokens: run.usage?.totalTokens ?? 0,
     modelCalls,
   };

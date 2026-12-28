@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative, sep } from "node:path";
+import { prepareEnvironment, type Environment } from "./environment.ts";
 import { runProbe, traceProbe } from "./sandbox.ts";
 import { judge, type Outcome, type Verdict } from "./verdict.ts";
 
@@ -61,6 +62,7 @@ export class Comparison {
   readonly #work: string;
   readonly #dirs: Record<Side, string>;
   #probes = 0;
+  #environment?: Environment;
 
   constructor(repo: string, baseRef: string, headRef: string) {
     this.baseSha = resolveCommit(repo, baseRef);
@@ -82,6 +84,15 @@ export class Comparison {
       this.close();
       throw error;
     }
+  }
+
+  /** Installs what the project needs. Without this, probes see Python's standard library only. */
+  async prepare(say?: (line: string) => void): Promise<void> {
+    this.#environment = await prepareEnvironment(this.#dirs.new, say);
+  }
+
+  get note(): string | undefined {
+    return this.#environment?.note;
   }
 
   close(): void {
@@ -118,9 +129,9 @@ export class Comparison {
     writeFileSync(join(probeDir, "probe.py"), probe);
     writeFileSync(join(probeDir, "changed.json"), JSON.stringify(this.places));
     // Each repeat has its own hash seed, the same on both sides: set order shows up as unstable, not as a change.
-    const repeat = (side: Side) => Promise.all(Array.from({ length: runs }, (_, i) => runProbe(this.#dirs[side], probeDir, i + 1)));
+    const repeat = (side: Side) => Promise.all(Array.from({ length: runs }, (_, i) => runProbe(this.#dirs[side], probeDir, i + 1, this.#environment?.image)));
     // allSettled, so no container still uses the folder when it is removed.
-    const trace = async () => [...(await traceProbe(this.#dirs.old, probeDir, "old")), ...(await traceProbe(this.#dirs.new, probeDir, "new"))];
+    const trace = async () => [...(await traceProbe(this.#dirs.old, probeDir, "old", this.#environment?.image)), ...(await traceProbe(this.#dirs.new, probeDir, "new", this.#environment?.image))];
     const [base, head, reached] = await Promise.allSettled([repeat("old"), repeat("new"), trace()]);
     if (base.status === "rejected") throw base.reason;
     if (head.status === "rejected") throw head.reason;
@@ -135,6 +146,7 @@ export class Comparison {
 export async function prove(repo: string, baseRef: string, headRef: string, probe: string, runs = 3): Promise<Receipt> {
   const comparison = new Comparison(repo, baseRef, headRef);
   try {
+    await comparison.prepare();
     return await comparison.prove(probe, runs);
   } finally {
     comparison.close();

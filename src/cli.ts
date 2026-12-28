@@ -31,6 +31,7 @@ async function work(run: RunFolder): Promise<void> {
     if (replies > 0) console.error(`Resuming with ${replies} saved model replies and ${probes} saved probes.`);
     const comparison = new Comparison(start.repo, start.baseSha, start.headSha);
     try {
+      await comparison.prepare((line) => console.error(line));
       const result = await review(comparison, start.description, { model: start.model, log, onProgress: (line) => console.error(line) });
       const report = render(result);
       run.finish(result, report);

@@ -24,6 +24,7 @@ export function render(review: Review): string {
   if (!review.finished) parts.push("**This review is incomplete:** the agent stopped before it reported.");
   for (const finding of review.findings) parts.push(`## ${finding.title}`, ANNOUNCED[finding.announced], evidence(finding.probe));
   for (const probe of review.unreported) parts.push(`## Probe ${probe} also shows a difference`, "The agent didn't explain this one.", evidence(probe));
+  if (review.note) parts.push(`Note: ${review.note}`);
   const count = (verdict: string) => review.receipts.filter((receipt) => receipt.verdict === verdict).length;
   const places = review.unreached.map((place) => `\`${placeName(place)}\``).join(", ");
   if (count("changed") === 0 && review.receipts.some((receipt) => receipt.reached.length > 0)) {
