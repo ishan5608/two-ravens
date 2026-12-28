@@ -9,7 +9,7 @@ import type { WordingChecker } from "./wording.ts";
 
 export const DEFAULT_MODEL = "google:gemini-3.5-flash-lite";
 const MAX_PROBES = 12;
-const MIN_PLAN = 4;
+const MIN_SIDE_EFFECTS = 5;
 const MAX_TURNS = 30;
 const MAX_DIFF = 60_000;
 
@@ -24,7 +24,7 @@ const INSTRUCTIONS = `You review a pull request to a Python library. Your job is
 
 You can't report an opinion. You can only report a difference that run_probe has shown. Work like this:
 1. Read the diff. Use read_code and search_code to see the code around it, how it is used and what its documentation promises.
-2. Call plan with the behaviours worth testing. Go through what the change touches: which inputs take a different path now, which values are handled in another order or not at all, what is returned, raised, consumed or kept. The project's own tests already pass, so the ordinary case is rarely where the problem is. Think of None, empty and very large input, subclasses, other types that were accepted before, repeated use, and combinations of options.
+2. Call plan. Name what the pull request means to change, and above all its possible side effects: behaviour it doesn't mean to change. Side effects are where bugs hide, because the project's own tests already pass. Go through every removed or replaced line and ask which input needed it. Think of None, empty and very large input, subclasses, other types that were accepted before, repeated use, and combinations of options.
 3. Test every planned behaviour with run_probe, one per probe. Choose inputs that take the changed path. Set up any objects the code needs. If a probe is broken, fix it and run it again.
 4. Call report when the plan is done. An empty list is a good answer when nothing differs.
 
@@ -57,7 +57,7 @@ export interface Review {
   headSha: string;
   model: string;
   /** What the agent set out to test, and the probes that did. */
-  plan: { behaviour: string; probes: number[] }[];
+  plan: { behaviour: string; sideEffect?: boolean; probes: number[] }[];
   receipts: Receipt[];
   findings: Finding[];
   /** Proven changes the agent didn't report. Code adds them, so the agent can't leave one out. */
@@ -153,6 +153,16 @@ export async function review(comparison: Comparison, description: string, option
   const plan: Review["plan"] = [];
   const unreached = () => comparison.places.filter((_, i) => !receipts.some((receipt) => receipt?.reached.includes(i)));
   const side = z.enum(["old", "new"]);
+  /** The code of a changed place, or what was removed there: the agent sees what it hasn't run, not just a line number. */
+  const codeOf = (place: Place): string => {
+    const removed = place.new[1] === 0;
+    const [from, count] = removed ? place.old : place.new;
+    try {
+      return `${placeName(place)}\n${comparison.read(removed ? "old" : "new", place.path).split("\n").slice(from - 1, from - 1 + Math.min(count, 20)).join("\n")}`;
+    } catch {
+      return placeName(place);
+    }
+  };
 
   const tools = [
     tool({
@@ -175,11 +185,17 @@ export async function review(comparison: Comparison, description: string, option
     }),
     tool({
       name: "plan",
-      description: `Write down the behaviours to test, before the first probe. At least ${MIN_PLAN}. Call it again to add more.`,
-      schema: z.object({ behaviours: z.array(z.string().min(1).max(300)).min(1).max(MAX_PROBES).describe("One behaviour each: the call, the kind of input, and what might differ") }),
+      description: `Write down the behaviours to test, before the first probe. At least ${MIN_SIDE_EFFECTS} possible side effects. Call it again to add more.`,
+      schema: z.object({ 
+        intended: z.array(z.string().min(1).max(300)).max(3).describe("What the pull request means to change"),
+        sideEffects: z.array(z.string().min(1).max(300)).max(MAX_PROBES).describe("Behaviour it doesn't mean to change, one each: the call, the kind of input, and the changed line that could affect it"),
+      }),
       execute: (input) => {
-        if (plan.length + input.behaviours.length < MIN_PLAN) throw new Error(`Name at least ${MIN_PLAN} different behaviours. Which other inputs reach the changed lines?`);
-        for (const behaviour of input.behaviours) if (plan.length < MAX_PROBES) plan.push({ behaviour, probes: [] });
+        const before = plan.filter(({ sideEffect }) => sideEffect).length;
+        if (before + input.sideEffects.length < MIN_SIDE_EFFECTS) throw new Error(`Name at least ${MIN_SIDE_EFFECTS} different side effects. Which other inputs reach the changed or removed lines?`);
+        // Side effects first: if the probes run out, the intended change is the one that matters less.
+        const added = [...input.sideEffects.map((behaviour) => ({ behaviour, sideEffect: true, probes: [] })), ...input.intended.map((behaviour) => ({ behaviour, sideEffect: false, probes: [] }))];
+        plan.push(...added.slice(0, Math.max(0, MAX_PROBES - plan.length)));
         say(`  plan  ${plan.length} behaviours to test`);
         return { plan: plan.map(({ behaviour }, i) => `${i + 1}. ${behaviour}`) };
       },
@@ -244,7 +260,7 @@ export async function review(comparison: Comparison, description: string, option
         const missed = unreached();
         if (missed.length > 0 && !reminded && started < MAX_PROBES) {
           reminded = true;
-          return { accepted: false, problem: `No probe ran these changed places: ${missed.map(placeName).join(", ")}. Probe them through the public API. If no caller can reach them, call report again.` };
+          return { accepted: false, problem: `No probe ran this changed code:\n${missed.slice(0, 5).map(codeOf).join("\n")}\nWhich input to the public API reaches it? Probe that. If no caller can, call report again.` };
         }
         findings = input.findings.map(({ decision, ...finding }, i) => ({
           ...finding,

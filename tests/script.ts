@@ -1,7 +1,7 @@
 import type { ScriptedTurn } from "@future-agi/omega-core/testing";
 
-const behaviours = ["one", "two", "three", "four"];
-export const plan: ScriptedTurn = { toolCalls: [{ id: "plan", name: "plan", arguments: { behaviours } }] };
+const sideEffects = ["one", "two", "three", "four", "five"];
+export const plan: ScriptedTurn = { toolCalls: [{ id: "plan", name: "plan", arguments: { sideEffects, intended: [] } }] };
 
 /**
  * Puts the plan first, and repeats a report: the first one without other faults is refused once while planned
