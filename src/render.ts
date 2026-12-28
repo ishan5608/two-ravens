@@ -35,6 +35,8 @@ export function render(review: Review): string {
   } else if (count("changed") === 0) {
     parts.push("**No probe ran the changed code, so this review can't say whether behaviour changed.**");
   }
+  const untested = (review.plan ?? []).filter(({ probes }) => probes.length === 0);
+  if (untested.length > 0) parts.push(`Planned but not tested:\n\n${untested.map(({ behaviour }) => `- ${behaviour.replace(/\s+/g, " ")}`).join("\n")}`);
   if (places) parts.push(`Not checked, because no probe ran it: ${places}.`);
   parts.push(`${review.receipts.length} probes: ${count("changed")} changed, ${count("same")} the same, ${count("unstable") + count("invalid-probe")} unusable. Model: ${review.model}.`);
   return parts.join("\n\n") + "\n";

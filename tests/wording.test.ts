@@ -11,18 +11,19 @@ import { render } from "../src/render.ts";
 import { review } from "../src/review.ts";
 import { RunLog } from "../src/runlog.ts";
 import { futureAgiChecker, type WordingChecker } from "../src/wording.ts";
+import { planned } from "./script.ts";
 
 const folder = mkdtempSync(join(tmpdir(), "two-ravens-wording-"));
 after(() => rmSync(folder, { recursive: true, force: true }));
 const receipt: Receipt = { baseSha: "a", headSha: "b", probe: "p", verdict: "changed", base: [{ kind: "returned", text: "1" }], head: [{ kind: "returned", text: "2" }], reached: [0] };
 const comparison = { baseSha: "a", headSha: "b", diff: "+ x", places: [{ path: "lib.py", old: [1, 1], new: [1, 1] }], message: "m", prove: async () => receipt } as unknown as Comparison;
-const script = (...titles: string[]) => scriptedModel({ turns: [{ toolCalls: [{ id: "p", name: "run_probe", arguments: { question: "q", code: "p" } }] }, ...titles.map((title, i) => ({ toolCalls: [{ id: `r${i}`, name: "report", arguments: { findings: [{ probe: 1, title, announced: "no" }] } as never }] })), "done"] });
+const script = (...titles: string[]) => scriptedModel({ turns: planned([{ toolCalls: [{ id: "p", name: "run_probe", arguments: { planned: 1, question: "q", code: "p" } }] }, ...titles.map((title, i) => ({ toolCalls: [{ id: `r${i}`, name: "report", arguments: { findings: [{ probe: 1, title, announced: "no" }] } as never }] })), "done"]) });
 const checker = (asked: string[] = []): WordingChecker => async (title) => (asked.push(title), title.includes("wrong") ? { passed: false, reason: "The new result is 2" } : { passed: true, reason: "" });
 
 test("a title its evidence contradicts goes back to the agent with the reason", async () => {
   const provider = script("wrong", "Returns 2");
   const result = await review(comparison, "t", { provider, checkWording: checker() });
-  assert.match(JSON.stringify(provider.requests[2].messages), /probe 1: The new result is 2/);
+  assert.match(JSON.stringify(provider.requests[4].messages), /probe 1: The new result is 2/);
   assert.deepEqual([result.findings[0].title, result.findings[0].wording], ["Returns 2", "supported"]);
 });
 test("a title that is still wrong is removed, and the proven change stays", async () => {

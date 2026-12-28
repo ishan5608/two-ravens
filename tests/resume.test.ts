@@ -9,6 +9,7 @@ import { parsePullRequest } from "../src/github.ts";
 import { render } from "../src/render.ts";
 import { review } from "../src/review.ts";
 import { RunFolder, RunLog, type RunStart } from "../src/runlog.ts";
+import { planned } from "./script.ts";
 
 const folder = mkdtempSync(join(tmpdir(), "two-ravens-resume-"));
 after(() => rmSync(folder, { recursive: true, force: true }));
@@ -30,14 +31,14 @@ function world() {
 }
 
 const call = (id: string, name: string, args: object) => ({ id, name, arguments: args as never });
-const probe = (id: string, code: string) => call(id, "run_probe", { question: "q", code });
-const turns: ScriptedTurn[] = [
+const probe = (id: string, code: string) => call(id, "run_probe", { planned: 1, question: "q", code });
+const turns: ScriptedTurn[] = planned([
   { toolCalls: [probe("1", "same-1")] },
   { toolCalls: [probe("2", "changed-slow"), probe("3", "changed-fast")] },
   { toolCalls: [call("4", "report", { findings: [{ probe: 1, title: "Wrong", announced: "no" }] })] },
   { toolCalls: [call("5", "report", { findings: [{ probe: 2, title: "Slow one changed", announced: "no" }] })] },
   "done",
-];
+], "last");
 
 test("a review stopped after any step ends with the same report, and repeats nothing that was saved", async () => {
   const whole = join(folder, "whole.jsonl");
@@ -45,7 +46,7 @@ test("a review stopped after any step ends with the same report, and repeats not
   const expected = render(await review(first.comparison, "text", { provider: scriptedModel({ turns }), log: new RunLog(whole) }));
   assert.match(expected, /Slow one changed[\s\S]*new: returned changed-slow/);
   const lines = readFileSync(whole, "utf8").trimEnd().split("\n");
-  assert.equal(lines.length, 8); // 5 replies and 3 probes
+  assert.equal(lines.length, 10); // 7 replies and 3 probes
 
   for (let kept = 0; kept <= lines.length; kept++) {
     const cuts: string[] = kept < lines.length ? ["", lines[kept].slice(0, 25)] : [""];
@@ -71,7 +72,7 @@ test("a review that a broken sandbox stopped can be resumed", async () => {
   const broken = world();
   broken.comparison.prove = async () => { throw new Error("Sandbox failed: no docker"); };
   await assert.rejects(review(broken.comparison, "text", { provider: scriptedModel({ turns }), log: new RunLog(file) }), /no docker/);
-  const result = await review(world().comparison, "text", { provider: scriptedModel({ turns: turns.slice(1) }), log: new RunLog(file) });
+  const result = await review(world().comparison, "text", { provider: scriptedModel({ turns: turns.slice(2) }), log: new RunLog(file) });
   assert.deepEqual([result.finished, result.findings.length], [true, 1]);
 });
 

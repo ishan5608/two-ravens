@@ -11,13 +11,14 @@ import { Decisions } from "../src/memory.ts";
 import { render } from "../src/render.ts";
 import { review } from "../src/review.ts";
 import { RunFolder } from "../src/runlog.ts";
+import { planned } from "./script.ts";
 
 const folder = mkdtempSync(join(tmpdir(), "two-ravens-decide-"));
 after(() => rmSync(folder, { recursive: true, force: true }));
 const prove = async (code: string): Promise<Receipt> => ({ baseSha: "a", headSha: "b", probe: code, verdict: "changed", base: [{ kind: "returned", text: "1" }], head: [{ kind: "returned", text: "2" }], reached: [0] });
 const comparison = { baseSha: "a", headSha: "b", diff: "+ x", places: [{ path: "lib.py", old: [1, 1], new: [1, 1] }], message: "m", prove } as unknown as Comparison;
-const probe = (id: string) => ({ id, name: "run_probe", arguments: { question: "q", code: id } });
-const script = (...findings: object[]) => scriptedModel({ turns: [{ toolCalls: [probe("p1"), probe("p2")] }, ...findings.map((list, i) => ({ toolCalls: [{ id: `r${i}`, name: "report", arguments: { findings: list } as never }] })), "done"] });
+const probe = (id: string) => ({ id, name: "run_probe", arguments: { planned: 1, question: "q", code: id } });
+const script = (...findings: object[]) => scriptedModel({ turns: planned([{ toolCalls: [probe("p1"), probe("p2")] }, ...findings.map((list, i) => ({ toolCalls: [{ id: `r${i}`, name: "report", arguments: { findings: list } as never }] })), "done"], "last") });
 const finding = (n: number, more = {}) => ({ probe: n, title: `Title ${n}`, announced: "no", ...more });
 const run = () => RunFolder.create(join(folder, "runs"), { title: "t", repo: "/r", baseSha: "a", headSha: "b", description: "d", project: "o/r", decisions: [], model: "m", agent: "v" });
 const answers = (...list: string[]) => async () => list.shift() ?? assert.fail("asked too often");
@@ -49,7 +50,7 @@ test("a remembered decision moves a finding down, but never hides it", async () 
   const provider = script([finding(1, { decision: 7 })], [finding(1, { decision: 1 }), finding(2)]);
   const result = await review(comparison, "text", { provider, decisions: ["Intended: ones may become twos"] });
   assert.match(JSON.stringify(provider.requests[0].messages), /1\. Intended: ones may become twos/);
-  assert.match(JSON.stringify(provider.requests[2].messages), /There is no decision 7/);
+  assert.match(JSON.stringify(provider.requests[4].messages), /There is no decision 7/);
   assert.match(render(result), /## Title 2[\s\S]*## Covered by an earlier decision: Title 1\n\nThe decision: Intended: ones may become twos[\s\S]*returned 2/);
 });
 test("a short outage is waited out, a used-up daily limit is not", async () => {

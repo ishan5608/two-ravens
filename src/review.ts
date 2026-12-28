@@ -9,7 +9,8 @@ import type { WordingChecker } from "./wording.ts";
 
 export const DEFAULT_MODEL = "google:gemini-3.5-flash-lite";
 const MAX_PROBES = 12;
-const MAX_TURNS = 24;
+const MIN_PLAN = 4;
+const MAX_TURNS = 30;
 const MAX_DIFF = 60_000;
 
 /** Why a probe isn't something a caller would do, or undefined. A difference only such a probe can see is noise. */
@@ -23,11 +24,11 @@ const INSTRUCTIONS = `You review a pull request to a Python library. Your job is
 
 You can't report an opinion. You can only report a difference that run_probe has shown. Work like this:
 1. Read the diff. Use read_code and search_code to see the code around it, how it is used and what its documentation promises.
-2. List the ways callers can use the changed code, including unusual but valid ones. The project's own tests already pass, so the ordinary case is rarely where the problem is.
-3. Test your suspicions with run_probe, one behaviour per probe. Set up any objects the code needs. If a probe is broken, fix it and run it again.
-4. Call report when you have tested the ways that matter. An empty list is a good answer when nothing differs.
+2. Call plan with the behaviours worth testing. Go through what the change touches: which inputs take a different path now, which values are handled in another order or not at all, what is returned, raised, consumed or kept. The project's own tests already pass, so the ordinary case is rarely where the problem is. Think of None, empty and very large input, subclasses, other types that were accepted before, repeated use, and combinations of options.
+3. Test every planned behaviour with run_probe, one per probe. Choose inputs that take the changed path. Set up any objects the code needs. If a probe is broken, fix it and run it again.
+4. Call report when the plan is done. An empty list is a good answer when nothing differs.
 
-A probe is a Python file with a function probe() that takes no arguments and returns what it observed as plain values (numbers, text, lists, dicts). It runs on the old and the new code. Import the project's modules as usual. Only the standard library is installed, and there is no network.
+A probe is a Python file with a function probe() that takes no arguments and returns what it observed as plain values (numbers, text, lists, dicts). It runs on the old and the new code. Import the project's modules as usual. The standard library and the project's own dependencies are installed, nothing else, and there is no network.
 - Never write what you expect the result to be, and don't catch exceptions: an exception is an observation too.
 - Behave like a caller. Don't inspect source code, signatures or private names.
 
@@ -55,6 +56,8 @@ export interface Review {
   baseSha: string;
   headSha: string;
   model: string;
+  /** What the agent set out to test, and the probes that did. */
+  plan: { behaviour: string; probes: number[] }[];
   receipts: Receipt[];
   findings: Finding[];
   /** Proven changes the agent didn't report. Code adds them, so the agent can't leave one out. */
@@ -99,7 +102,7 @@ export interface ReviewOptions {
 }
 
 /** Answers from the saved replies first. Every new reply is on disk before the agent acts on it. */
-function recorded(provider: ModelProvider, log: RunLog, brokenSandbox: () => unknown, waits: number[], say: (line: string) => void): ModelProvider {
+function recorded(provider: ModelProvider, log: RunLog, brokenSandbox: () => unknown, waits: number[], say: (line: string) => void, finished: () => boolean): ModelProvider {
   return {
     ...modelProviderDeclaration(provider),
     id: provider.id,
@@ -112,7 +115,12 @@ function recorded(provider: ModelProvider, log: RunLog, brokenSandbox: () => unk
       if (broken) throw broken;
       for (let attempt = 0; ; attempt++) {
         try {
-          const response = await provider.generate(request);
+          let response = await provider.generate(request);
+          // Small models sometimes answer with a scrap of text instead of a tool call, which would end the review early.
+          for (let again = 0; again < 2 && !finished() && !response.toolCalls?.length && !response.decline; again++) {
+            say("        the model stopped without a report, asking again");
+            response = await provider.generate({ ...request, messages: [...request.messages, { role: "user", content: "The review isn't finished. Go on with a tool call: plan, run_probe or report." }] });
+          }
           log.saveReply(response);
           return response;
         } catch (error) {
@@ -141,6 +149,8 @@ export async function review(comparison: Comparison, description: string, option
   let sandboxError: unknown;
   let reminded = false;
   let reworded = false;
+  let pressed = false;
+  const plan: Review["plan"] = [];
   const unreached = () => comparison.places.filter((_, i) => !receipts.some((receipt) => receipt?.reached.includes(i)));
   const side = z.enum(["old", "new"]);
 
@@ -164,12 +174,26 @@ export async function review(comparison: Comparison, description: string, option
       execute: (input) => ({ lines: comparison.search(input.side, input.text) }),
     }),
     tool({
+      name: "plan",
+      description: `Write down the behaviours to test, before the first probe. At least ${MIN_PLAN}. Call it again to add more.`,
+      schema: z.object({ behaviours: z.array(z.string().min(1).max(300)).min(1).max(MAX_PROBES).describe("One behaviour each: the call, the kind of input, and what might differ") }),
+      execute: (input) => {
+        if (plan.length + input.behaviours.length < MIN_PLAN) throw new Error(`Name at least ${MIN_PLAN} different behaviours. Which other inputs reach the changed lines?`);
+        for (const behaviour of input.behaviours) if (plan.length < MAX_PROBES) plan.push({ behaviour, probes: [] });
+        say(`  plan  ${plan.length} behaviours to test`);
+        return { plan: plan.map(({ behaviour }, i) => `${i + 1}. ${behaviour}`) };
+      },
+    }),
+    tool({
       name: "run_probe",
       description: `Run a probe on the old and the new code and compare. At most ${MAX_PROBES} probes per review.`,
-      schema: z.object({ question: z.string().describe("The behaviour this probe checks"), code: z.string().describe("Python source that defines probe()") }),
+      schema: z.object({ planned: z.number().int().min(1).describe("Number of the planned behaviour this probe tests"), question: z.string().describe("The behaviour this probe checks"), code: z.string().describe("Python source that defines probe()") }),
       execute: async (input) => {
         const problem = notACaller(input.code);
         if (problem) throw new Error(problem);
+        if (plan.length === 0) throw new Error("Call plan first.");
+        const planned = plan[input.planned - 1];
+        if (!planned) throw new Error(`The plan has ${plan.length} behaviours. Give the number of one, or add it with plan first.`);
         if (started >= MAX_PROBES) throw new Error("No probes left. Call report now.");
         // Numbered when it starts, not when it ends: probes can overlap, and a resumed review must give each its old number.
         const probe = ++started;
@@ -180,6 +204,7 @@ export async function review(comparison: Comparison, description: string, option
         });
         if (!saved) log.saveReceipt(probe, receipt);
         receipts[probe - 1] = receipt;
+        if (receipt.verdict === "same" || receipt.verdict === "changed") planned.probes.push(probe);
         say(`${saved ? "saved" : "  ran"}  probe ${probe}: ${receipt.verdict.padEnd(13)} ${input.question.slice(0, 100)}`);
         const show = (text: string) => text.slice(0, 1500);
         return { probe, verdict: receipt.verdict, old: show(describe(receipt.base[0])), new: show(describe(receipt.head[0])), note: noteFor(receipt) };
@@ -198,6 +223,11 @@ export async function review(comparison: Comparison, description: string, option
         }
         const unknown = input.findings.find((finding) => finding.decision !== undefined && !decisions[finding.decision - 1]);
         if (unknown) return { accepted: false, problem: `There is no decision ${unknown.decision}. Call report again.` };
+        const open = plan.flatMap(({ behaviour, probes }, i) => (probes.length === 0 ? [`${i + 1}. ${behaviour}`] : []));
+        if ((plan.length === 0 || open.length > 0) && !pressed && started < MAX_PROBES) {
+          pressed = true;
+          return { accepted: false, problem: plan.length === 0 ? "Nothing was planned or tested yet. Call plan first." : `Not tested yet:\n${open.join("\n")}\nProbe these, then call report again.` };
+        }
         const wordings = await Promise.all(input.findings.map(async ({ probe, title }) => {
           if (!options.checkWording) return undefined;
           const saved = log.wording(probe, title);
@@ -227,7 +257,7 @@ export async function review(comparison: Comparison, description: string, option
 
   const remembered = decisions.length === 0 ? "" : `\n\n<earlier_decisions>\nThe maintainers' decisions on earlier findings. Still test and report changes they cover, and give the decision's number.\n${decisions.map((text, i) => `${i + 1}. ${text}`).join("\n")}\n</earlier_decisions>`;
   const input = `<pull_request_text>\n${description}\n</pull_request_text>\n\n<diff>\n${diff}\n</diff>${remembered}`;
-  const provider = recorded(options.provider ?? providerFromModel(model), log, () => sandboxError, options.waits ?? [5_000, 20_000, 45_000], say);
+  const provider = recorded(options.provider ?? providerFromModel(model), log, () => sandboxError, options.waits ?? [5_000, 20_000, 45_000], say, () => findings !== undefined);
   const run = await runAgent(
     { id: "two-ravens", name: "Two Ravens", description: "Finds behaviour changes and proves them", instructions: INSTRUCTIONS, model, tools, promptCaching: false },
     input,
@@ -244,6 +274,7 @@ export async function review(comparison: Comparison, description: string, option
     baseSha: comparison.baseSha,
     headSha: comparison.headSha,
     model,
+    plan,
     receipts,
     findings: findings ?? [],
     unreported: receipts.flatMap((receipt, i) => (receipt.verdict === "changed" && !reported.has(i + 1) ? [i + 1] : [])),

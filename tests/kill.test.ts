@@ -41,8 +41,8 @@ function work(runs: string, run: RunFolder, killAt?: number): Promise<string | n
   });
 }
 
-// 4 model replies and 2 probes. Killed at 1 and 3, a probe is running in Docker at that moment.
-for (const killAt of [0, 1, 2, 3, 4, 5]) {
+// 6 model replies and 2 probes. Killed at 2 and 4, a probe is running in Docker at that moment.
+for (const killAt of [0, 1, 2, 3, 4, 5, 6, 7]) {
   test(`killed with ${killAt} steps saved, the review still finishes`, { concurrency: true }, async () => {
     const runs = join(root, `runs-${killAt}`);
     const run = RunFolder.create(runs, { title: "t", repo, baseSha: git("rev-parse", "HEAD~1"), headSha: git("rev-parse", "HEAD"), description: "Faster", project: "p", decisions: [], model: "scripted", agent: "test" });
@@ -50,6 +50,6 @@ for (const killAt of [0, 1, 2, 3, 4, 5]) {
     assert.equal(run.report, undefined);
     assert.equal(await work(runs, run), null);
     assert.match(run.report ?? "", /Doubling 2 changed[\s\S]*old: returned 4\nnew: returned 5/);
-    assert.equal(steps(run), 6);
+    assert.equal(steps(run), 8);
   });
 }
