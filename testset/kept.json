@@ -1,0 +1,222 @@
+{
+  "attrs": {
+    "e048efcb": {
+      "kind": "regression",
+      "note": "A field_transformer that is a generator is used up by the new check, so the class ends up without fields"
+    }
+  },
+  "construct": {
+    "fc13e380": {
+      "kind": "regression",
+      "note": "Lazy fails on Prefixed subcons, whose size is only known after parsing"
+    },
+    "63acbb41": {
+      "kind": "announced",
+      "note": "Switch without a default now uses Pass instead of raising"
+    }
+  },
+  "jmespath.py": {
+    "6f2f5834": {
+      "kind": "regression",
+      "note": "Ordering comparisons on Decimal values return nothing"
+    }
+  },
+  "jsonpickle": {
+    "2597331a": {
+      "kind": "regression",
+      "note": "Nested dict state is replaced by a wrong reference when objects repeat"
+    },
+    "c5dabc9c": {
+      "kind": "clean",
+      "note": "Inlined helper"
+    }
+  },
+  "lark": {
+    "ae22d4fb": {
+      "kind": "regression",
+      "note": "Earley parsing with ignored text before a rule with a priority"
+    },
+    "6ea4588b": {
+      "kind": "announced",
+      "note": "The dynamic lexer returns only the longest match"
+    }
+  },
+  "markdown": {
+    "7be0cff7": {
+      "kind": "regression",
+      "note": "Uneven runs of backticks"
+    },
+    "f9253495": {
+      "kind": "regression",
+      "note": "Special comments in HTML"
+    },
+    "11270135": {
+      "kind": "announced",
+      "note": "The HeaderId extension is removed"
+    }
+  },
+  "mistune": {
+    "ea3ecaf4": {
+      "kind": "regression",
+      "note": "Short marker runs in a list item are taken for a directive"
+    }
+  },
+  "more-itertools": {
+    "111d6deb": {
+      "kind": "regression",
+      "note": "partition(None, ...) raises TypeError"
+    }
+  },
+  "natsort": {
+    "24d7a4c7": {
+      "kind": "regression",
+      "note": "PATH sorting drops an extension that also appears in the stem"
+    }
+  },
+  "packaging": {
+    "48a8a069": {
+      "kind": "regression",
+      "note": "Pickling a Requirement loses the prereleases setting"
+    },
+    "1eb66ee0": {
+      "kind": "announced",
+      "note": "Backslashes in marker values are rejected"
+    }
+  },
+  "parso": {
+    "67ebb6ac": {
+      "kind": "regression",
+      "note": "Multi-line async comprehensions no longer parse"
+    }
+  },
+  "pycparser": {
+    "dd6b6f1d": {
+      "kind": "regression",
+      "note": "Array dimensions that start with a dereference no longer parse"
+    },
+    "0e94c78c": {
+      "kind": "clean",
+      "note": "Token peeking reordered"
+    },
+    "1ad0b23c": {
+      "kind": "clean",
+      "note": "Token type looked up once per loop"
+    }
+  },
+  "pyrsistent": {
+    "0898ff7a": {
+      "kind": "regression",
+      "note": "Large maps lose entries when the buckets are reallocated"
+    }
+  },
+  "python-semver": {
+    "8daa5716": {
+      "kind": "regression",
+      "note": "Comparing versions with digits such as a superscript two raises ValueError"
+    }
+  },
+  "sqlparse": {
+    "d1d80602": {
+      "kind": "regression",
+      "note": "Comment marks inside string literals confuse the lexer"
+    },
+    "403de6fc": {
+      "kind": "regression",
+      "note": "Functions in a lower-case CREATE TABLE AS are not grouped"
+    },
+    "1a3bfbd5": {
+      "kind": "regression",
+      "note": "BEGIN TRANSACTION scripts are no longer split"
+    },
+    "5ab83447": {
+      "kind": "clean",
+      "note": "Two loops merged"
+    },
+    "8238a9e4": {
+      "kind": "clean",
+      "note": "Equivalent regular expression"
+    }
+  },
+  "python-pathspec": {
+    "d8a0a37e": {
+      "kind": "clean",
+      "note": "Prefix removal simplified"
+    },
+    "df0c86cb": {
+      "kind": "clean",
+      "note": "Helpers moved and renamed"
+    }
+  },
+  "xmltodict": {
+    "6ac619aa": {
+      "kind": "clean",
+      "note": "Generator setup simplified"
+    },
+    "b4a5f2a3": {
+      "kind": "clean",
+      "note": "Jython branches removed"
+    }
+  },
+  "texttable": {
+    "0708de46": {
+      "kind": "regression",
+      "note": "Wide characters get the wrong width"
+    },
+    "33fe6001": {
+      "kind": "regression",
+      "note": "Numbers and other non-text cells"
+    }
+  },
+  "tinydb": {
+    "52c04e1c": {
+      "kind": "regression",
+      "note": "len() of an empty database raises TypeError"
+    },
+    "8c3cb210": {
+      "kind": "regression",
+      "note": "Setting an existing cache key keeps the old value"
+    },
+    "3517ddc0": {
+      "kind": "clean",
+      "note": "Type overloads added"
+    },
+    "bf9ee4cc": {
+      "kind": "announced",
+      "note": "The deprecated element ID names are removed"
+    }
+  },
+  "tomlkit": {
+    "73078ea2": {
+      "kind": "regression",
+      "note": "str subclasses such as string enums are written with their repr"
+    },
+    "d3c76f0b": {
+      "kind": "announced",
+      "note": "Invalid table redefinitions are rejected while parsing"
+    }
+  },
+  "toolz": {
+    "1aa72df3": {
+      "kind": "regression",
+      "note": "isiterable is wrong for __getitem__ classes and for __iter__ = None"
+    }
+  },
+  "voluptuous": {
+    "41bc53df": {
+      "kind": "regression",
+      "note": "Remove() no longer removes keys that don't validate"
+    }
+  },
+  "cachetools": {
+    "59d4db25": {
+      "kind": "announced",
+      "note": "cachedmethod no longer accepts None as the cache"
+    }
+  },
+  "python-tabulate": {
+    "5768953f": {
+      "kind": "announced",
+      "note": "The youtrack format is removed"
+    }
+  }
+}

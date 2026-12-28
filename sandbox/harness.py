@@ -69,7 +69,7 @@ def observe(trace=None):
         sys.settrace(None)
 
 
-sys.path.insert(0, "/repo")
+sys.path[:0] = ["/repo", "/repo/src"]
 side = os.environ.get("TWO_RAVENS_TRACE")
 reached = set()
 trace = tracer(side, reached) if side else None

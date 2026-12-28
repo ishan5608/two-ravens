@@ -12,6 +12,7 @@
     "prove": "node src/cli.ts prove",
     "cases": "node src/cases.ts",
     "blind": "node src/blind.ts",
+    "blind:fetch": "node src/blind.ts --fetch",
     "test": "node --test tests/*.test.ts",
     "typecheck": "tsc --noEmit"
   },

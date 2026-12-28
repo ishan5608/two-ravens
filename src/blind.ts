@@ -1,69 +1,77 @@
-/** Blind test: the agent gets a real pull request and nothing else. The expected answer stays in this file's checks. */
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+/** Blind test: the agent gets a real pull request and nothing else. What to expect stays in cases/blind.json. */
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
 import { Comparison } from "./comparison.ts";
 import { loadEnv } from "./env.ts";
 import { render } from "./render.ts";
 import { review, type Review } from "./review.ts";
+import { scoreOf, type BlindCase } from "./score.ts";
 
-interface BlindCase { id: string; commit: string; expect: "regression" | "clean"; repairedBy?: string }
+const { values, positionals } = parseArgs({ allowPositionals: true, options: { split: { type: "string", default: "dev" }, repeats: { type: "string", default: "1" }, fetch: { type: "boolean", default: false } } });
+const corpus = process.env.TWO_RAVENS_CORPUS ?? fileURLToPath(new URL("../corpus/repos/", import.meta.url));
+const all = JSON.parse(readFileSync(new URL("../cases/blind.json", import.meta.url), "utf8")) as BlindCase[];
+
+// Naming a held-out case is not enough: looking at them while improving the agent would spoil the score.
+const chosen = all.filter((item) => item.split === values.split && (positionals.length === 0 || positionals.includes(item.id)));
+if (chosen.length === 0) throw new Error(`No such case in split "${values.split}". Splits: ${[...new Set(all.map((item) => item.split))].join(", ")}`);
+
+function repoOf(item: BlindCase): string {
+  const folder = `${corpus.replace(/\/$/, "")}/${item.project.split("/")[1]}.git`;
+  if (!existsSync(folder)) {
+    mkdirSync(corpus, { recursive: true });
+    execFileSync("git", ["clone", "-q", "--bare", `https://github.com/${item.project}.git`, folder], { stdio: "inherit" });
+  }
+  return folder;
+}
+for (const item of chosen) repoOf(item);
+if (values.fetch) process.exit();
 
 loadEnv();
-const repo = process.env.TWO_RAVENS_TARGET;
-if (!repo) throw new Error("Set TWO_RAVENS_TARGET to a clone of ishan5608/boltons-nightcrew");
-const all = JSON.parse(readFileSync(new URL("../cases/blind.json", import.meta.url), "utf8")) as BlindCase[];
-const repeats = Number(process.env.REPEATS ?? 1);
-const wanted = process.argv.slice(2);
-const chosen = wanted.length > 0 ? all.filter((item) => wanted.includes(item.id)) : all;
-const jobs = Array.from({ length: repeats }, (_, i) => chosen.map((item) => ({ item, name: `${item.id}-${i + 1}` }))).flat();
+const folder = new URL(`../reviews/${values.split}-${new Date().toISOString().replace(/[:.]/g, "-")}/`, import.meta.url);
+mkdirSync(folder, { recursive: true });
+const results: { id: string; kind: string; score: string }[] = [];
 
-/**
- * A regression is found when the agent reported a change it didn't call announced, and the later repair brings that
- * probe's old result back. This doesn't depend on how the agent worded it or which symptom it found.
- */
-async function score(item: BlindCase, result: Review): Promise<"ok" | "WRONG" | "UNCHECKED"> {
-  if (!result.finished) return "WRONG";
-  if (item.expect === "clean") {
-    if (result.receipts.some((receipt) => receipt.verdict === "changed")) return "WRONG";
-    // Finding nothing is only right if the agent looked: some probe must have run the changed code.
-    return result.receipts.some((receipt) => receipt.reached.length > 0) ? "ok" : "UNCHECKED";
-  }
-  const repaired = new Comparison(repo!, `${item.commit}^`, item.repairedBy!);
+/** Whether the project's later fix brings the old result of this probe back. Then the probe is about the known break. */
+async function isKnownBreak(item: BlindCase, probe: string): Promise<boolean> {
+  const repaired = new Comparison(repoOf(item), `${item.commit}^1`, item.repairedBy!);
   try {
-    for (const finding of result.findings) {
-      if (finding.announced === "yes") continue;
-      if ((await repaired.prove(result.receipts[finding.probe - 1].probe)).verdict === "same") return "ok";
-    }
-    return "WRONG";
+    return (await repaired.prove(probe)).verdict === "same";
   } finally {
     repaired.close();
   }
 }
 
-const folder = new URL(`../reviews/${new Date().toISOString().replace(/[:.]/g, "-")}/`, import.meta.url);
-mkdirSync(folder, { recursive: true });
-let right = 0;
-
-async function check({ item, name }: (typeof jobs)[number]): Promise<void> {
-  const comparison = new Comparison(repo!, `${item.commit}^`, item.commit);
+async function check(item: BlindCase, name: string): Promise<void> {
+  const comparison = new Comparison(repoOf(item), `${item.commit}^1`, item.commit);
   const start = Date.now();
+  let score = "ERROR";
+  let detail: string;
   try {
-    const result = await review(comparison, comparison.message, { model: process.env.TWO_RAVENS_MODEL });
-    const outcome = await score(item, result);
-    if (outcome === "ok") right++;
+    const result: Review = await review(comparison, comparison.message, { model: process.env.TWO_RAVENS_MODEL });
     writeFileSync(new URL(`${name}.json`, folder), JSON.stringify(result, null, 2));
     writeFileSync(new URL(`${name}.md`, folder), render(result));
-    console.log(`${outcome.padEnd(9)} ${name} (${item.expect}): ${result.findings.length} reported, ${result.unreported.length} unexplained, ${result.receipts.length} probes, ${comparison.places.length - result.unreached.length}/${comparison.places.length} places run, ${result.modelCalls} model calls, ${result.tokens} tokens, ${Math.round((Date.now() - start) / 1000)} s`);
+    score = await scoreOf(item, result, (probe) => isKnownBreak(item, probe));
+    detail = `${result.findings.length} reported, ${result.unreported.length} unexplained, ${result.receipts.length} probes, ${comparison.places.length - result.unreached.length}/${comparison.places.length} places run, ${result.modelCalls} model calls, ${result.tokens} tokens`;
   } catch (error) {
-    console.log(`ERROR ${name}: ${(error instanceof Error ? error.message : String(error)).match(/GenerateRequests\w+|GenerateContent\w+/)?.[0] ?? String(error).slice(0, 300)}`);
+    detail = (error instanceof Error ? error.message : String(error)).slice(0, 200);
   } finally {
     comparison.close();
   }
+  results.push({ id: item.id, kind: item.kind, score });
+  console.log(`${score.padEnd(11)} ${name} (${item.kind}): ${detail}, ${Math.round((Date.now() - start) / 1000)} s`);
 }
 
 // Two reviews at a time: more would hit the free tier's limit of 15 requests a minute.
-const queue = [...jobs];
+const queue = Array.from({ length: Number(values.repeats) }, (_, i) => chosen.map((item) => ({ item, name: `${item.id}-${i + 1}` }))).flat();
 await Promise.all([0, 1].map(async () => {
-  for (let job = queue.shift(); job; job = queue.shift()) await check(job);
+  for (let job = queue.shift(); job; job = queue.shift()) await check(job.item, job.name);
 }));
-console.log(`\n${right} of ${jobs.length} right. Reviews: ${folder.pathname}`);
-process.exitCode = right === jobs.length ? 0 : 1;
+
+writeFileSync(new URL("results.json", folder), JSON.stringify(results, null, 2));
+for (const kind of new Set(results.map((result) => result.kind))) {
+  const scores = results.filter((result) => result.kind === kind).map((result) => result.score);
+  console.log(`${kind}: ${scores.filter((score) => score === "right").length} of ${scores.length} right (${[...new Set(scores)].map((score) => `${scores.filter((other) => other === score).length} ${score}`).join(", ")})`);
+}
+console.log(`Reviews: ${folder.pathname}`);

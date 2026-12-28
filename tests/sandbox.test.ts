@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
@@ -54,4 +54,13 @@ test("knows which changed places a probe ran", async () => {
   assert.deepEqual((await run("    return lib.VALUE")).reached, []);
   assert.deepEqual((await run("    return lib.used(1)")).reached, [1]);
   assert.deepEqual((await run("    lib.used(1)\n    return lib.unused()")).reached, [1, 2]);
+});
+test("finds packages in a src folder", async () => {
+  mkdirSync(join(repo, "src"));
+  writeFileSync(join(repo, "src", "inner.py"), "VALUE = 'found'\n");
+  git("add", "src");
+  git("commit", "-q", "-m", "src layout");
+  writeFileSync(join(repo, "lib.py"), "VALUE = 9\n");
+  git("commit", "-q", "-am", "next");
+  assert.deepEqual((await run("    import inner\n    return inner.VALUE")).head[0], { kind: "returned", text: "'found'" });
 });

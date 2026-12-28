@@ -1,29 +1,413 @@
 [
   {
     "id": "pr-97",
+    "project": "ishan5608/boltons-nightcrew",
     "commit": "c2555ae8891c39ae16c9dec95954d1bd8ed6c032",
-    "expect": "regression",
-    "repairedBy": "c22dd02796dd275bd90cd68097e6c9b263b51c6b"
+    "kind": "regression",
+    "split": "seen",
+    "repairedBy": "c22dd02796dd275bd90cd68097e6c9b263b51c6b",
+    "note": "A public parameter was renamed"
   },
   {
     "id": "pr-122",
+    "project": "ishan5608/boltons-nightcrew",
     "commit": "1edcc6a469cd37711851796fc96949587debbdf5",
-    "expect": "regression",
-    "repairedBy": "c22dd02796dd275bd90cd68097e6c9b263b51c6b"
+    "kind": "regression",
+    "split": "seen",
+    "repairedBy": "c22dd02796dd275bd90cd68097e6c9b263b51c6b",
+    "note": "A public parameter was renamed"
   },
   {
     "id": "pr-111",
+    "project": "ishan5608/boltons-nightcrew",
     "commit": "1abb1934f442948b0e708c28106e7f8929f00431",
-    "expect": "clean"
+    "kind": "clean",
+    "split": "seen",
+    "note": "Private class: differs only for subclasses that override __eq__"
   },
   {
     "id": "pr-120",
+    "project": "ishan5608/boltons-nightcrew",
     "commit": "2f09b848744452f64aef04fcd493dd49defb6697",
-    "expect": "clean"
+    "kind": "clean",
+    "split": "seen",
+    "note": "Slices became startswith"
   },
   {
     "id": "pr-145",
+    "project": "ishan5608/boltons-nightcrew",
     "commit": "d25503d1d4ed5d653404cb62c90b231b767bceea",
-    "expect": "clean"
+    "kind": "clean",
+    "split": "seen",
+    "note": "Loop became yield from"
+  },
+  {
+    "id": "lark-6ea458",
+    "project": "lark-parser/lark",
+    "commit": "6ea4588bcf4ac66e546022160ebc3cae1035e07b",
+    "kind": "announced",
+    "split": "dev",
+    "note": "The dynamic lexer returns only the longest match"
+  },
+  {
+    "id": "packaging-1eb66e",
+    "project": "pypa/packaging",
+    "commit": "1eb66ee0a5259a2f6ffb23735bf9a6757abc1e7b",
+    "kind": "announced",
+    "split": "dev",
+    "note": "Backslashes in marker values are rejected"
+  },
+  {
+    "id": "tomlkit-d3c76f",
+    "project": "python-poetry/tomlkit",
+    "commit": "d3c76f0bbe90af4b12a3b83bd8e59bc9061dfe85",
+    "kind": "announced",
+    "split": "dev",
+    "note": "Invalid table redefinitions are rejected while parsing"
+  },
+  {
+    "id": "pycparser-0e94c7",
+    "project": "eliben/pycparser",
+    "commit": "0e94c78c1811428c7e03719dc0a3757f90b24a2c",
+    "kind": "clean",
+    "split": "dev",
+    "note": "Token peeking reordered"
+  },
+  {
+    "id": "pycparser-1ad0b2",
+    "project": "eliben/pycparser",
+    "commit": "1ad0b23c3f881de95241759395909f701317fc98",
+    "kind": "clean",
+    "split": "dev",
+    "note": "Token type looked up once per loop"
+  },
+  {
+    "id": "sqlparse-5ab834",
+    "project": "andialbrecht/sqlparse",
+    "commit": "5ab834471cf66f718536b34c6b65caab54b01793",
+    "kind": "clean",
+    "split": "dev",
+    "note": "Two loops merged"
+  },
+  {
+    "id": "sqlparse-8238a9",
+    "project": "andialbrecht/sqlparse",
+    "commit": "8238a9e450ed1524e40cb3a8b0b3c00606903aeb",
+    "kind": "clean",
+    "split": "dev",
+    "note": "Equivalent regular expression"
+  },
+  {
+    "id": "xmltodict-6ac619",
+    "project": "martinblech/xmltodict",
+    "commit": "6ac619aa879808c68904d66b8d0bb3aad85aee1a",
+    "kind": "clean",
+    "split": "dev",
+    "note": "Generator setup simplified"
+  },
+  {
+    "id": "xmltodict-b4a5f2",
+    "project": "martinblech/xmltodict",
+    "commit": "b4a5f2a3f04aff68384486e957632c8438396fd6",
+    "kind": "clean",
+    "split": "dev",
+    "note": "Jython branches removed"
+  },
+  {
+    "id": "lark-ae22d4",
+    "project": "lark-parser/lark",
+    "commit": "ae22d4fba99d767b40dcfc9c711eebbf6e04b136",
+    "kind": "regression",
+    "split": "dev",
+    "repairedBy": "5718472e57a08aac3728c2f26f902de56c48d64c",
+    "note": "Earley parsing with ignored text before a rule with a priority"
+  },
+  {
+    "id": "more-itertools-111d6d",
+    "project": "more-itertools/more-itertools",
+    "commit": "111d6deb8080040f8ec28db32eeb44b61238d860",
+    "kind": "regression",
+    "split": "dev",
+    "repairedBy": "bf3b6673e4d28e19333464f5a662bef3bd564263",
+    "note": "partition(None, ...) raises TypeError"
+  },
+  {
+    "id": "natsort-24d7a4",
+    "project": "SethMMorton/natsort",
+    "commit": "24d7a4c73d655a72baae1acd8a988837a6cc8cac",
+    "kind": "regression",
+    "split": "dev",
+    "repairedBy": "e90771d7c39157d079425b655763938c2709d486",
+    "note": "PATH sorting drops an extension that also appears in the stem"
+  },
+  {
+    "id": "packaging-48a8a0",
+    "project": "pypa/packaging",
+    "commit": "48a8a069805291186522de3eff73ea80a8ca96ad",
+    "kind": "regression",
+    "split": "dev",
+    "repairedBy": "5c163f5382fb6cba408b7c42efb8a03ffa041f4b",
+    "note": "Pickling a Requirement loses the prereleases setting"
+  },
+  {
+    "id": "parso-67ebb6",
+    "project": "davidhalter/parso",
+    "commit": "67ebb6acac59ecc76a1e5d47ba4cc46a8dea79b1",
+    "kind": "regression",
+    "split": "dev",
+    "repairedBy": "c88a2675b0d609f2a63785933f4a940ce82aaabe",
+    "note": "Multi-line async comprehensions no longer parse"
+  },
+  {
+    "id": "pycparser-dd6b6f",
+    "project": "eliben/pycparser",
+    "commit": "dd6b6f1d4eb149b32934e02bd1e9a4af6575ce06",
+    "kind": "regression",
+    "split": "dev",
+    "repairedBy": "1ca90f0d140d9dcbb6deb9835f2268b47dc6ff5b",
+    "note": "Array dimensions that start with a dereference no longer parse"
+  },
+  {
+    "id": "pyrsistent-0898ff",
+    "project": "tobgu/pyrsistent",
+    "commit": "0898ff7ac62c1a4d48c2046962b8425bc9b70fc5",
+    "kind": "regression",
+    "split": "dev",
+    "repairedBy": "226ebb67fad7b88cb928dd46b3de9e2db167acab",
+    "note": "Large maps lose entries when the buckets are reallocated"
+  },
+  {
+    "id": "sqlparse-1a3bfb",
+    "project": "andialbrecht/sqlparse",
+    "commit": "1a3bfbd50b82c05d9adcc51bacba059671dc1bc7",
+    "kind": "regression",
+    "split": "dev",
+    "repairedBy": "5ca50a2ee9b39e9efeea33e01f132d628144fb69",
+    "note": "BEGIN TRANSACTION scripts are no longer split"
+  },
+  {
+    "id": "sqlparse-403de6",
+    "project": "andialbrecht/sqlparse",
+    "commit": "403de6fc648ac4e012b60b49161c3f5f36dc944a",
+    "kind": "regression",
+    "split": "dev",
+    "repairedBy": "cd4c1b66cb0a148b40f742d435c527f27cf0a9fb",
+    "note": "Functions in a lower-case CREATE TABLE AS are not grouped"
+  },
+  {
+    "id": "sqlparse-d1d806",
+    "project": "andialbrecht/sqlparse",
+    "commit": "d1d80602741f77ec78e5a04ce4719244cf32352e",
+    "kind": "regression",
+    "split": "dev",
+    "repairedBy": "519e41698a172add8aa7b54ab4e94daad0af213e",
+    "note": "Comment marks inside string literals confuse the lexer"
+  },
+  {
+    "id": "texttable-0708de",
+    "project": "foutaise/texttable",
+    "commit": "0708de467bfa49feb197c9c05323e3ce9168b2de",
+    "kind": "regression",
+    "split": "dev",
+    "repairedBy": "47e0ad62f756aea2cd67a0e8988f3e6a1f658991",
+    "note": "Wide characters get the wrong width"
+  },
+  {
+    "id": "texttable-33fe60",
+    "project": "foutaise/texttable",
+    "commit": "33fe600184aa71be9f4f1a73e0ebe4d87fbbd7be",
+    "kind": "regression",
+    "split": "dev",
+    "repairedBy": "b2031920391c7318ad464c334bc2e703a5448692",
+    "note": "Numbers and other non-text cells"
+  },
+  {
+    "id": "tomlkit-73078e",
+    "project": "python-poetry/tomlkit",
+    "commit": "73078ea2b86cd7a89ee27d5be9232ae1b3e85409",
+    "kind": "regression",
+    "split": "dev",
+    "repairedBy": "cb9cb4c4a434463891592479e1c01cabe5d68e06",
+    "note": "str subclasses such as string enums are written with their repr"
+  },
+  {
+    "id": "toolz-1aa72d",
+    "project": "pytoolz/toolz",
+    "commit": "1aa72df3a75b3584eb26c4456269e9c0afbc043f",
+    "kind": "regression",
+    "split": "dev",
+    "repairedBy": "386c75033d64f7be4bac9536cea291b848a47fbf",
+    "note": "isiterable is wrong for __getitem__ classes and for __iter__ = None"
+  },
+  {
+    "id": "voluptuous-41bc53",
+    "project": "alecthomas/voluptuous",
+    "commit": "41bc53df12c078a2fc9ea586a280605c53db5ea1",
+    "kind": "regression",
+    "split": "dev",
+    "repairedBy": "ca4006a6838be83f682c594bc15f7ea3d79cc80f",
+    "note": "Remove() no longer removes keys that don't validate"
+  },
+  {
+    "id": "cachetools-59d4db",
+    "project": "tkem/cachetools",
+    "commit": "59d4db25cd7e75a49886bdf5e1a01665811b935f",
+    "kind": "announced",
+    "split": "held-out",
+    "note": "cachedmethod no longer accepts None as the cache"
+  },
+  {
+    "id": "construct-63acbb",
+    "project": "construct/construct",
+    "commit": "63acbb411ba7c61ba86aca715d7f247216241def",
+    "kind": "announced",
+    "split": "held-out",
+    "note": "Switch without a default now uses Pass instead of raising"
+  },
+  {
+    "id": "markdown-112701",
+    "project": "Python-Markdown/markdown",
+    "commit": "11270135194922e0f5cfc739b69fe39f7337a0f9",
+    "kind": "announced",
+    "split": "held-out",
+    "note": "The HeaderId extension is removed"
+  },
+  {
+    "id": "python-tabulate-576895",
+    "project": "astanin/python-tabulate",
+    "commit": "5768953f2edb5a5d51c83b5d67f244194b762fd2",
+    "kind": "announced",
+    "split": "held-out",
+    "note": "The youtrack format is removed"
+  },
+  {
+    "id": "tinydb-bf9ee4",
+    "project": "msiemens/tinydb",
+    "commit": "bf9ee4ccba4615b3c441d8cd313bb00bd97ed4d6",
+    "kind": "announced",
+    "split": "held-out",
+    "note": "The deprecated element ID names are removed"
+  },
+  {
+    "id": "jsonpickle-c5dabc",
+    "project": "jsonpickle/jsonpickle",
+    "commit": "c5dabc9cf30ee9dc89b2d580e49f822636b5c1a5",
+    "kind": "clean",
+    "split": "held-out",
+    "note": "Inlined helper"
+  },
+  {
+    "id": "python-pathspec-d8a0a3",
+    "project": "cpburnz/python-pathspec",
+    "commit": "d8a0a37ebf1e029c042330f869bec8557b78c881",
+    "kind": "clean",
+    "split": "held-out",
+    "note": "Prefix removal simplified"
+  },
+  {
+    "id": "python-pathspec-df0c86",
+    "project": "cpburnz/python-pathspec",
+    "commit": "df0c86cb06ada8c6c6c69fb1be62bec351a6967e",
+    "kind": "clean",
+    "split": "held-out",
+    "note": "Helpers moved and renamed"
+  },
+  {
+    "id": "tinydb-3517dd",
+    "project": "msiemens/tinydb",
+    "commit": "3517ddc0b6e8cd8625d4104b018454da476fd119",
+    "kind": "clean",
+    "split": "held-out",
+    "note": "Type overloads added"
+  },
+  {
+    "id": "attrs-e048ef",
+    "project": "python-attrs/attrs",
+    "commit": "e048efcb395443608d184a149c0adbca166cb833",
+    "kind": "regression",
+    "split": "held-out",
+    "repairedBy": "3b0378dd66d33ebddb52be85b8c4aac6a914b1a2",
+    "note": "A field_transformer that is a generator is used up by the new check, so the class ends up without fields"
+  },
+  {
+    "id": "construct-fc13e3",
+    "project": "construct/construct",
+    "commit": "fc13e38004a11575a4a56d32d3b03df55d6b1e40",
+    "kind": "regression",
+    "split": "held-out",
+    "repairedBy": "188b0c709a2312714d25a72169acae805649f822",
+    "note": "Lazy fails on Prefixed subcons, whose size is only known after parsing"
+  },
+  {
+    "id": "jmespath.py-6f2f58",
+    "project": "jmespath/jmespath.py",
+    "commit": "6f2f5834b5df755266ff3f7a5fecb05a019d6da0",
+    "kind": "regression",
+    "split": "held-out",
+    "repairedBy": "7d86c36718c2674b5e116c85e1b9e72eb4d23fa5",
+    "note": "Ordering comparisons on Decimal values return nothing"
+  },
+  {
+    "id": "jsonpickle-259733",
+    "project": "jsonpickle/jsonpickle",
+    "commit": "2597331a3ae03baebc5723eb961ff8cfe7f1ac25",
+    "kind": "regression",
+    "split": "held-out",
+    "repairedBy": "5fd83fda143c0da39ba7f0c4220c184ec50455dc",
+    "note": "Nested dict state is replaced by a wrong reference when objects repeat"
+  },
+  {
+    "id": "markdown-7be0cf",
+    "project": "Python-Markdown/markdown",
+    "commit": "7be0cff7318f9e0abf8a9481a4238a86e626530a",
+    "kind": "regression",
+    "split": "held-out",
+    "repairedBy": "59f6dbc53bf4688c66ca832abb66c6a424f0626f",
+    "note": "Uneven runs of backticks"
+  },
+  {
+    "id": "markdown-f92534",
+    "project": "Python-Markdown/markdown",
+    "commit": "f9253495f5d9919f2fdd5e147832b5fc21330f65",
+    "kind": "regression",
+    "split": "held-out",
+    "repairedBy": "c4386475a6b6daea43b7d7717add4271adc9a3c1",
+    "note": "Special comments in HTML"
+  },
+  {
+    "id": "mistune-ea3eca",
+    "project": "lepture/mistune",
+    "commit": "ea3ecaf4a5a6667de47f061b1b9a692d2952ad93",
+    "kind": "regression",
+    "split": "held-out",
+    "repairedBy": "719107f8fbc01c07af5eb51822c6888122d56afc",
+    "note": "Short marker runs in a list item are taken for a directive"
+  },
+  {
+    "id": "python-semver-8daa57",
+    "project": "python-semver/python-semver",
+    "commit": "8daa5716f6717360c9f48d14aac8f0ad9ea69520",
+    "kind": "regression",
+    "split": "held-out",
+    "repairedBy": "a4b7d337b1eb699ad4bad532a4b3fc68f8ec2408",
+    "note": "Comparing versions with digits such as a superscript two raises ValueError"
+  },
+  {
+    "id": "tinydb-52c04e",
+    "project": "msiemens/tinydb",
+    "commit": "52c04e1c335064d2872f59311413c4381ab2d281",
+    "kind": "regression",
+    "split": "held-out",
+    "repairedBy": "1cc77cbc1fd5f7e597ecfb1d8588d3bf96ab8eff",
+    "note": "len() of an empty database raises TypeError"
+  },
+  {
+    "id": "tinydb-8c3cb2",
+    "project": "msiemens/tinydb",
+    "commit": "8c3cb2108d1b0d834e442b5bc9c0a0a096a0ae29",
+    "kind": "regression",
+    "split": "held-out",
+    "repairedBy": "781fb6ca72ee9e26389d3c162854bbf1c570b15d",
+    "note": "Setting an existing cache key keeps the old value"
   }
 ]

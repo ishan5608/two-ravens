@@ -28,10 +28,16 @@ npm run review -- <repo> <base> <head> [description.md]
 npm run prove -- <repo> <base> <head> <probe.py>
 ```
 
-With `TWO_RAVENS_TARGET` set to a clone of `ishan5608/boltons-nightcrew`:
+The blind test runs the agent on real pull requests without telling it where to look. [How the test set was built](testset/README.md).
 
-- `npm run cases` checks the runner with hand-written probes.
-- `npm run blind` checks the agent on real pull requests, without telling it where to look.
+```bash
+npm run blind                                   # the development cases; downloads the projects on the first run
+npm run blind -- toolz-1aa72d --repeats 3       # one case, three times
+npm run blind -- --split held-out               # only for the final score
+```
+
+`npm run cases` checks the runner alone, with hand-written probes. It needs `TWO_RAVENS_TARGET`, a clone of
+`ishan5608/boltons-nightcrew`.
 
 ## Results so far
 

@@ -1,0 +1,44 @@
+[
+  {
+    "id": "pr-97",
+    "project": "ishan5608/boltons-nightcrew",
+    "commit": "c2555ae8891c39ae16c9dec95954d1bd8ed6c032",
+    "kind": "regression",
+    "split": "seen",
+    "repairedBy": "c22dd02796dd275bd90cd68097e6c9b263b51c6b",
+    "note": "A public parameter was renamed"
+  },
+  {
+    "id": "pr-122",
+    "project": "ishan5608/boltons-nightcrew",
+    "commit": "1edcc6a469cd37711851796fc96949587debbdf5",
+    "kind": "regression",
+    "split": "seen",
+    "repairedBy": "c22dd02796dd275bd90cd68097e6c9b263b51c6b",
+    "note": "A public parameter was renamed"
+  },
+  {
+    "id": "pr-111",
+    "project": "ishan5608/boltons-nightcrew",
+    "commit": "1abb1934f442948b0e708c28106e7f8929f00431",
+    "kind": "clean",
+    "split": "seen",
+    "note": "Private class: differs only for subclasses that override __eq__"
+  },
+  {
+    "id": "pr-120",
+    "project": "ishan5608/boltons-nightcrew",
+    "commit": "2f09b848744452f64aef04fcd493dd49defb6697",
+    "kind": "clean",
+    "split": "seen",
+    "note": "Slices became startswith"
+  },
+  {
+    "id": "pr-145",
+    "project": "ishan5608/boltons-nightcrew",
+    "commit": "d25503d1d4ed5d653404cb62c90b231b767bceea",
+    "kind": "clean",
+    "split": "seen",
+    "note": "Loop became yield from"
+  }
+]
