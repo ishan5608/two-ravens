@@ -4,7 +4,7 @@
 
 A pull request reviewer for Python that only reports behaviour changes it has proved by running code.
 
-**Status:** works on local git repositories. It doesn't post to GitHub or remember past decisions yet.
+Give it a link to a GitHub pull request. Stop it whenever you like: it carries on where it was.
 
 ## How it works
 
@@ -15,6 +15,18 @@ A pull request reviewer for Python that only reports behaviour changes it has pr
 4. Only a difference that is stable on both sides counts as a change. The agent never says what the result should be.
 5. A separate run traces which changed lines each probe ran. The report lists what no probe reached.
 6. The agent reports. A finding without a proven change is refused, and a proven change it leaves out is added by code.
+7. Future AGI's groundedness eval compares each finding's title with its evidence. A title the evidence doesn't support goes
+   back to the agent once, and is replaced by neutral words if it's still wrong.
+8. The maintainer decides: comment, intended, or skip. Only approved findings are posted, after a "yes". What was intended is
+   remembered (Omega's memory store) and shown to the agent in the project's next review. It never hides a finding.
+
+## Stop it halfway
+
+Every model reply, probe result and title check is on disk before the review goes on. `npm run resume` runs the same Omega agent
+again, but answers it from the saved steps first. That rebuilds its whole state, and only unfinished work runs again.
+
+- `tests/resume.test.ts` cuts a review after every step, and in the middle of a write: same report, nothing saved is repeated.
+- `tests/kill.test.ts` kills a real process with `kill -9` at six points, some while a probe runs in Docker. No API key needed.
 
 ## Run it
 
@@ -24,9 +36,17 @@ Needs Node 22.18+, git, Docker, and a Gemini API key for reviews (`scripts/set-k
 npm install
 docker pull python:3.11-slim
 npm test
-npm run review -- <repo> <base> <head> [description.md]
+npm run review -- https://github.com/psf/requests/pull/7671
+npm run review -- <repo> <base> <head> [description.md]     # a local repository
+npm run resume                                              # the newest unfinished review
+npm run decide                                              # approve, skip or mark as intended
+npm run memory -- psf/requests                              # what it remembers; add "forget 1" to remove one
 npm run prove -- <repo> <base> <head> <probe.py>
 ```
+
+Optional, in `.env`: `FI_API_KEY` and `FI_SECRET_KEY` turn on Future AGI tracing and the title check (set
+`OMEGA_FI_CAPTURE_CONTENT=true` to see prompts and results in the trace). Without them, titles aren't checked. `GITHUB_TOKEN` is
+needed for private repositories and for posting.
 
 The blind test runs the agent on real pull requests without telling it where to look. [How the test set was built](testset/README.md).
 
@@ -59,7 +79,15 @@ improve the agent, so this isn't a fair score.** That needs pull requests it has
 - The title of a finding and "is it announced?" are the model's judgement. The results under them are not.
 - "No change found" covers only what was probed.
 - The code under test shares a process with the harness, so code written to cheat could fake a result.
-- The container has only Python's standard library: target projects with dependencies aren't supported yet.
+- Declared dependencies are installed only from ready-made wheels. Projects that must be compiled, or that name their dependencies
+  only in `setup.py`, may not work, and the report says so.
+- A resumed review needs the same version of Two Ravens that started it.
+- "Covered by an earlier decision" is the model's judgement, so those findings are still shown, at the end.
+
+## What was built when
+
+Everything here was started on Dec 23, 2026. Five of the test pull requests come from Night Crew, our own project for another
+hackathon (Dec 17-23, 2026).
 
 ## Similar tools
 
