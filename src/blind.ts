@@ -9,6 +9,7 @@ import { loadEnv } from "./env.ts";
 import { explain } from "./errors.ts";
 import { render } from "./render.ts";
 import { review, type Review } from "./review.ts";
+import { futureAgiChecker } from "./wording.ts";
 import { RunLog } from "./runlog.ts";
 import { scoreOf, type BlindCase } from "./score.ts";
 
@@ -53,7 +54,7 @@ async function check(item: BlindCase, name: string): Promise<void> {
   let score = "ERROR";
   let detail: string;
   try {
-    const result: Review = await review(comparison, comparison.message, { model: process.env.TWO_RAVENS_MODEL, log: new RunLog(fileURLToPath(new URL(`${name}.steps.jsonl`, folder))) });
+    const result: Review = await review(comparison, comparison.message, { model: process.env.TWO_RAVENS_MODEL, checkWording: futureAgiChecker(), log: new RunLog(fileURLToPath(new URL(`${name}.steps.jsonl`, folder))) });
     writeFileSync(new URL(`${name}.json`, folder), JSON.stringify(result, null, 2));
     writeFileSync(new URL(`${name}.md`, folder), render(result));
     score = await scoreOf(item, result, (probe) => isKnownBreak(item, probe));

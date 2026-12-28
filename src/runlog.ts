@@ -2,6 +2,7 @@ import { appendFileSync, closeSync, existsSync, fsyncSync, mkdirSync, openSync, 
 import { join } from "node:path";
 import type { ModelResponse } from "@future-agi/omega-core";
 import type { Receipt } from "./comparison.ts";
+import type { WordingCheck } from "./wording.ts";
 
 /** What a review needs to start again: exact versions, not branch names, because branches move. */
 export interface RunStart {
@@ -21,7 +22,7 @@ export interface RunStart {
   agent: string;
 }
 
-type Entry = { type: "model"; response: ModelResponse } | { type: "probe"; number: number; receipt: Receipt };
+type Entry = { type: "model"; response: ModelResponse } | { type: "probe"; number: number; receipt: Receipt } | { type: "wording"; probe: number; title: string; check: WordingCheck };
 
 /**
  * The saved steps of one review. Each model reply and each probe result is on disk before the review goes on.
@@ -33,6 +34,7 @@ export class RunLog {
   readonly #file?: string;
   readonly #replies: ModelResponse[] = [];
   readonly #probes = new Map<number, Receipt>();
+  readonly #wordings = new Map<string, WordingCheck>();
   #next = 0;
 
   /** Without a file nothing is saved: used by tests and the blind test. */
@@ -47,6 +49,7 @@ export class RunLog {
       if (!line) continue;
       const entry = JSON.parse(line) as Entry;
       if (entry.type === "model") this.#replies.push(entry.response);
+      else if (entry.type === "wording") this.#wordings.set(`${entry.probe} ${entry.title}`, entry.check);
       else this.#probes.set(entry.number, entry.receipt);
     }
   }
@@ -72,6 +75,14 @@ export class RunLog {
 
   saveReceipt(number: number, receipt: Receipt): void {
     this.#append({ type: "probe", number, receipt });
+  }
+
+  wording(probe: number, title: string): WordingCheck | undefined {
+    return this.#wordings.get(`${probe} ${title}`);
+  }
+
+  saveWording(probe: number, title: string, check: WordingCheck): void {
+    this.#append({ type: "wording", probe, title, check });
   }
 
   #append(entry: Entry): void {

@@ -5,6 +5,7 @@ import type { Comparison, Place, Receipt } from "./comparison.ts";
 import { isTemporary } from "./errors.ts";
 import { RunLog } from "./runlog.ts";
 import { describe } from "./verdict.ts";
+import type { WordingChecker } from "./wording.ts";
 
 export const DEFAULT_MODEL = "google:gemini-3.5-flash-lite";
 const MAX_PROBES = 12;
@@ -43,6 +44,11 @@ const findingSchema = z.object({
 export type Finding = z.infer<typeof findingSchema> & {
   /** The maintainers' earlier decision that covers this change. */
   decision?: string;
+  /**
+   * What the check of the title against its evidence said. `replaced`: the evidence contradicted the agent's title
+   * twice, so code took it away. `unavailable`: there was no answer, and the report says so.
+   */
+  wording?: "supported" | "replaced" | "unavailable";
 };
 
 export interface Review {
@@ -86,6 +92,8 @@ export interface ReviewOptions {
   onProgress?: (line: string) => void;
   /** What the maintainers decided about earlier findings in this project. */
   decisions?: string[];
+  /** Checks each title against its evidence. */
+  checkWording?: WordingChecker;
   /** How long to wait before trying again after a short outage. */
   waits?: number[];
 }
@@ -132,6 +140,7 @@ export async function review(comparison: Comparison, description: string, option
   let modelCalls = 0;
   let sandboxError: unknown;
   let reminded = false;
+  let reworded = false;
   const unreached = () => comparison.places.filter((_, i) => !receipts.some((receipt) => receipt?.reached.includes(i)));
   const side = z.enum(["old", "new"]);
 
@@ -182,19 +191,35 @@ export async function review(comparison: Comparison, description: string, option
       schema: z.object({
         findings: z.array(decisions.length === 0 ? findingSchema : findingSchema.extend({ decision: z.number().int().optional().describe("Number of the earlier decision that covers exactly this change. Leave it out when unsure") })),
       }),
-      execute: (input: { findings: (z.infer<typeof findingSchema> & { decision?: number })[] }) => {
+      execute: async (input: { findings: (z.infer<typeof findingSchema> & { decision?: number })[] }) => {
         const unproven = input.findings.filter((finding) => receipts[finding.probe - 1]?.verdict !== "changed");
         if (unproven.length > 0) {
           return { accepted: false, problem: `Not proven, so not reported: probe ${unproven.map((finding) => finding.probe).join(", ")}. Prove it or leave it out, then call report again.` };
         }
         const unknown = input.findings.find((finding) => finding.decision !== undefined && !decisions[finding.decision - 1]);
         if (unknown) return { accepted: false, problem: `There is no decision ${unknown.decision}. Call report again.` };
+        const wordings = await Promise.all(input.findings.map(async ({ probe, title }) => {
+          if (!options.checkWording) return undefined;
+          const saved = log.wording(probe, title);
+          const check = saved ?? await options.checkWording(title, receipts[probe - 1]);
+          if (!saved) log.saveWording(probe, title, check);
+          return check;
+        }));
+        const wrong = input.findings.flatMap((finding, i) => (wordings[i]?.passed === false ? [`probe ${finding.probe}: ${wordings[i].reason}`] : []));
+        if (wrong.length > 0 && !reworded) {
+          reworded = true;
+          say(`        sent back ${wrong.length} title${wrong.length > 1 ? "s" : ""} that the evidence doesn't support`);
+          return { accepted: false, problem: `The evidence doesn't support these titles. Say only what the old and new results show, then call report again.\n${wrong.join("\n")}` };
+        }
         const missed = unreached();
         if (missed.length > 0 && !reminded && started < MAX_PROBES) {
           reminded = true;
           return { accepted: false, problem: `No probe ran these changed places: ${missed.map(placeName).join(", ")}. Probe them through the public API. If no caller can reach them, call report again.` };
         }
-        findings = input.findings.map(({ decision, ...finding }) => ({ ...finding, ...(decision === undefined ? {} : { decision: decisions[decision - 1] }) }));
+        findings = input.findings.map(({ decision, ...finding }, i) => ({
+          ...finding,
+          ...(wordings[i] === undefined ? {} : wordings[i].passed === false ? { title: `Probe ${finding.probe} gives a different result`, wording: "replaced" as const } : { wording: wordings[i].passed ? "supported" as const : "unavailable" as const }),
+          ...(decision === undefined ? {} : { decision: decisions[decision - 1] }) }));
         return { accepted: true, problem: "" };
       },
     }),

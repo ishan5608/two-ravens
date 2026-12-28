@@ -13,6 +13,7 @@ import { render } from "./render.ts";
 import { AGENT_VERSION, DEFAULT_MODEL, review, type Review } from "./review.ts";
 import { RunFolder } from "./runlog.ts";
 import { describe } from "./verdict.ts";
+import { futureAgiChecker } from "./wording.ts";
 
 const RUNS = process.env.TWO_RAVENS_RUNS ?? fileURLToPath(new URL("../runs/", import.meta.url));
 const CACHE = fileURLToPath(new URL("../corpus/pulls/", import.meta.url));
@@ -40,7 +41,7 @@ async function work(run: RunFolder): Promise<void> {
     const comparison = new Comparison(start.repo, start.baseSha, start.headSha);
     try {
       await comparison.prepare((line) => console.error(line));
-      const result = await review(comparison, start.description, { model: start.model, log, decisions: start.decisions, onProgress: (line) => console.error(line) });
+      const result = await review(comparison, start.description, { model: start.model, log, decisions: start.decisions, checkWording: futureAgiChecker(), onProgress: (line) => console.error(line) });
       const report = render(result);
       run.finish(result, report);
       console.log(report);

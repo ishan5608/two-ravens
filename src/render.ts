@@ -20,12 +20,13 @@ export function render(review: Review): string {
     const receipt = review.receipts[probe - 1];
     return `${block(`old: ${describe(receipt.base[0])}\nnew: ${describe(receipt.head[0])}`)}\n\nThe probe that shows it:\n\n${block(receipt.probe.trim(), "python")}`;
   };
+  const wording = (finding: Review["findings"][number]) => (finding.wording === "unavailable" ? " _This title could not be checked against the evidence._" : finding.wording === "replaced" ? " _The agent's own title didn't match the evidence, so it was removed._" : "");
   const parts = [`# Two Ravens: ${review.baseSha.slice(0, 7)} → ${review.headSha.slice(0, 7)}`];
   if (!review.finished) parts.push("**This review is incomplete:** the agent stopped before it reported.");
-  for (const finding of review.findings.filter((other) => !other.decision)) parts.push(`## ${finding.title}`, ANNOUNCED[finding.announced], evidence(finding.probe));
+  for (const finding of review.findings.filter((other) => !other.decision)) parts.push(`## ${finding.title}`, ANNOUNCED[finding.announced] + wording(finding), evidence(finding.probe));
   for (const probe of review.unreported) parts.push(`## Probe ${probe} also shows a difference`, "The agent didn't explain this one.", evidence(probe));
   // Shown last, never hidden: the agent judged that the decision fits, and it can be wrong.
-  for (const finding of review.findings.filter((other) => other.decision)) parts.push(`## Covered by an earlier decision: ${finding.title}`, `The decision: ${finding.decision}`, evidence(finding.probe));
+  for (const finding of review.findings.filter((other) => other.decision)) parts.push(`## Covered by an earlier decision: ${finding.title}`, `The decision: ${finding.decision}${wording(finding)}`, evidence(finding.probe));
   if (review.note) parts.push(`Note: ${review.note}`);
   const count = (verdict: string) => review.receipts.filter((receipt) => receipt.verdict === verdict).length;
   const places = review.unreached.map((place) => `\`${placeName(place)}\``).join(", ");
