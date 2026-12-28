@@ -11,6 +11,12 @@ export interface RunStart {
   headSha: string;
   description: string;
   model: string;
+  /** The project, which decides whose earlier decisions apply. */
+  project: string;
+  /** The maintainers' decisions as they were at the start, so a resumed review sees the same ones. */
+  decisions: string[];
+  /** The pull request's link, when there is one. */
+  pull?: string;
   /** Identifies the agent's instructions. Saved replies only fit the agent that asked for them. */
   agent: string;
 }
@@ -99,16 +105,20 @@ export class RunFolder {
   }
 
   /** Opens a run by its id, or the newest one that has no report yet. */
-  static open(root: string, id?: string): RunFolder {
+  static open(root: string, id?: string, finished = false): RunFolder {
     const all = existsSync(root) ? readdirSync(root).filter((name) => existsSync(join(root, name, "start.json"))).sort() : [];
-    const name = id ?? all.filter((other) => !existsSync(join(root, other, "report.md"))).at(-1);
-    if (!name) throw new Error("No unfinished review to resume");
+    const name = id ?? all.filter((other) => existsSync(join(root, other, "report.md")) === finished).at(-1);
+    if (!name) throw new Error(finished ? "No finished review" : "No unfinished review to resume");
     if (!all.includes(name)) throw new Error(`No review "${name}" in ${root}`);
     return new RunFolder(join(root, name), JSON.parse(readFileSync(join(root, name, "start.json"), "utf8")) as RunStart);
   }
 
   get id(): string {
     return this.path.split(/[\\/]/).at(-1)!;
+  }
+
+  get result(): unknown {
+    return JSON.parse(readFileSync(join(this.path, "result.json"), "utf8"));
   }
 
   get report(): string | undefined {

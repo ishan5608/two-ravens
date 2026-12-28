@@ -45,7 +45,7 @@ function work(runs: string, run: RunFolder, killAt?: number): Promise<string | n
 for (const killAt of [0, 1, 2, 3, 4, 5]) {
   test(`killed with ${killAt} steps saved, the review still finishes`, { concurrency: true }, async () => {
     const runs = join(root, `runs-${killAt}`);
-    const run = RunFolder.create(runs, { title: "t", repo, baseSha: git("rev-parse", "HEAD~1"), headSha: git("rev-parse", "HEAD"), description: "Faster", model: "scripted", agent: "test" });
+    const run = RunFolder.create(runs, { title: "t", repo, baseSha: git("rev-parse", "HEAD~1"), headSha: git("rev-parse", "HEAD"), description: "Faster", project: "p", decisions: [], model: "scripted", agent: "test" });
     assert.equal(await work(runs, run, killAt), "SIGKILL");
     assert.equal(run.report, undefined);
     assert.equal(await work(runs, run), null);

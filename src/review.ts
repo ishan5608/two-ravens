@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { createModelRateLimiter, createProviderFromModel, modelProviderDeclaration, runAgent, tool, withModelRateLimit, withRefusedRetry, type ModelProvider } from "@future-agi/omega-core";
 import { z } from "zod";
 import type { Comparison, Place, Receipt } from "./comparison.ts";
+import { isTemporary } from "./errors.ts";
 import { RunLog } from "./runlog.ts";
 import { describe } from "./verdict.ts";
 
@@ -39,7 +40,10 @@ const findingSchema = z.object({
   title: z.string().min(1).max(200).describe("What changes for a caller, in one plain sentence"),
   announced: z.enum(["yes", "no", "unclear"]).describe("Does the pull request's own text warn callers about this effect? Describing the code edit is not a warning: then answer no."),
 });
-export type Finding = z.infer<typeof findingSchema>;
+export type Finding = z.infer<typeof findingSchema> & {
+  /** The maintainers' earlier decision that covers this change. */
+  decision?: string;
+};
 
 export interface Review {
   baseSha: string;
@@ -80,10 +84,14 @@ export interface ReviewOptions {
   /** Saved steps to continue from, and where new ones go. */
   log?: RunLog;
   onProgress?: (line: string) => void;
+  /** What the maintainers decided about earlier findings in this project. */
+  decisions?: string[];
+  /** How long to wait before trying again after a short outage. */
+  waits?: number[];
 }
 
 /** Answers from the saved replies first. Every new reply is on disk before the agent acts on it. */
-function recorded(provider: ModelProvider, log: RunLog, brokenSandbox: () => unknown): ModelProvider {
+function recorded(provider: ModelProvider, log: RunLog, brokenSandbox: () => unknown, waits: number[], say: (line: string) => void): ModelProvider {
   return {
     ...modelProviderDeclaration(provider),
     id: provider.id,
@@ -94,9 +102,17 @@ function recorded(provider: ModelProvider, log: RunLog, brokenSandbox: () => unk
       // Stop here: a reply to a failed probe must not be saved, or a resumed review would repeat the failure.
       const broken = brokenSandbox();
       if (broken) throw broken;
-      const response = await provider.generate(request);
-      log.saveReply(response);
-      return response;
+      for (let attempt = 0; ; attempt++) {
+        try {
+          const response = await provider.generate(request);
+          log.saveReply(response);
+          return response;
+        } catch (error) {
+          if (attempt >= waits.length || request.signal?.aborted || !isTemporary(error)) throw error;
+          say(`The model isn't answering. Trying again in ${waits[attempt] / 1000} s.`);
+          await new Promise((resolve) => setTimeout(resolve, waits[attempt]));
+        }
+      }
     },
   };
 }
@@ -110,6 +126,7 @@ export async function review(comparison: Comparison, description: string, option
   const log = options.log ?? new RunLog();
   const say = options.onProgress ?? (() => {});
   const receipts: Receipt[] = [];
+  const decisions = options.decisions ?? [];
   let findings: Finding[] | undefined;
   let started = 0;
   let modelCalls = 0;
@@ -162,25 +179,30 @@ export async function review(comparison: Comparison, description: string, option
     tool({
       name: "report",
       description: "Finish the review. Every finding needs the number of a probe whose verdict is \"changed\".",
-      schema: z.object({ findings: z.array(findingSchema) }),
-      execute: (input) => {
+      schema: z.object({
+        findings: z.array(decisions.length === 0 ? findingSchema : findingSchema.extend({ decision: z.number().int().optional().describe("Number of the earlier decision that covers exactly this change. Leave it out when unsure") })),
+      }),
+      execute: (input: { findings: (z.infer<typeof findingSchema> & { decision?: number })[] }) => {
         const unproven = input.findings.filter((finding) => receipts[finding.probe - 1]?.verdict !== "changed");
         if (unproven.length > 0) {
           return { accepted: false, problem: `Not proven, so not reported: probe ${unproven.map((finding) => finding.probe).join(", ")}. Prove it or leave it out, then call report again.` };
         }
+        const unknown = input.findings.find((finding) => finding.decision !== undefined && !decisions[finding.decision - 1]);
+        if (unknown) return { accepted: false, problem: `There is no decision ${unknown.decision}. Call report again.` };
         const missed = unreached();
         if (missed.length > 0 && !reminded && started < MAX_PROBES) {
           reminded = true;
           return { accepted: false, problem: `No probe ran these changed places: ${missed.map(placeName).join(", ")}. Probe them through the public API. If no caller can reach them, call report again.` };
         }
-        findings = input.findings;
+        findings = input.findings.map(({ decision, ...finding }) => ({ ...finding, ...(decision === undefined ? {} : { decision: decisions[decision - 1] }) }));
         return { accepted: true, problem: "" };
       },
     }),
   ];
 
-  const input = `<pull_request_text>\n${description}\n</pull_request_text>\n\n<diff>\n${diff}\n</diff>`;
-  const provider = recorded(options.provider ?? providerFromModel(model), log, () => sandboxError);
+  const remembered = decisions.length === 0 ? "" : `\n\n<earlier_decisions>\nThe maintainers' decisions on earlier findings. Still test and report changes they cover, and give the decision's number.\n${decisions.map((text, i) => `${i + 1}. ${text}`).join("\n")}\n</earlier_decisions>`;
+  const input = `<pull_request_text>\n${description}\n</pull_request_text>\n\n<diff>\n${diff}\n</diff>${remembered}`;
+  const provider = recorded(options.provider ?? providerFromModel(model), log, () => sandboxError, options.waits ?? [5_000, 20_000, 45_000], say);
   const run = await runAgent(
     { id: "two-ravens", name: "Two Ravens", description: "Finds behaviour changes and proves them", instructions: INSTRUCTIONS, model, tools, promptCaching: false },
     input,

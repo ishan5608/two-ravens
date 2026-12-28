@@ -21,7 +21,7 @@ async function api(path: string): Promise<any> {
   throw new Error(`GitHub answered ${response.status} for ${path}`);
 }
 
-export interface FetchedPullRequest { title: string; repo: string; baseSha: string; headSha: string; description: string }
+export interface FetchedPullRequest { title: string; project: string; repo: string; baseSha: string; headSha: string; description: string }
 
 /** Downloads only the two versions a review compares, not the project's history. */
 export async function fetchPullRequest(pull: PullRequest, cache: string): Promise<FetchedPullRequest> {
@@ -36,5 +36,18 @@ export async function fetchPullRequest(pull: PullRequest, cache: string): Promis
     execFileSync("git", ["init", "-q", "--bare", repo]);
   }
   execFileSync("git", ["-C", repo, "fetch", "-q", "--no-tags", "--depth", "1", `https://github.com/${pull.owner}/${pull.repo}.git`, baseSha, headSha], { stdio: ["ignore", "ignore", "inherit"] });
-  return { title: `${pull.owner}/${pull.repo}#${pull.number}`, repo, baseSha, headSha, description: `${info.title}\n\n${info.body ?? ""}`.trim() };
+  return { title: `${pull.owner}/${pull.repo}#${pull.number}`, project: `${pull.owner}/${pull.repo}`, repo, baseSha, headSha, description: `${info.title}\n\n${info.body ?? ""}`.trim() };
+}
+
+export async function postComment(pull: PullRequest, body: string): Promise<string> {
+  const token = process.env.GITHUB_TOKEN;
+  if (!token) throw new Error("Posting needs GITHUB_TOKEN. The comment is saved, so you can also paste it yourself.");
+  const response = await fetch(`https://api.github.com/repos/${pull.owner}/${pull.repo}/issues/${pull.number}/comments`, {
+    method: "POST",
+    headers: { accept: "application/vnd.github+json", "user-agent": "two-ravens", authorization: `Bearer ${token}` },
+    body: JSON.stringify({ body }),
+    signal: AbortSignal.timeout(30_000),
+  });
+  if (!response.ok) throw new Error(`GitHub refused the comment (${response.status})`);
+  return ((await response.json()) as { html_url: string }).html_url;
 }

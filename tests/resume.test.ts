@@ -75,7 +75,7 @@ test("a review that a broken sandbox stopped can be resumed", async () => {
   assert.deepEqual([result.finished, result.findings.length], [true, 1]);
 });
 
-const start: RunStart = { title: "t", repo: "/r", baseSha: "a".repeat(40), headSha: "b".repeat(40), description: "d", model: "m", agent: "v" };
+const start: RunStart = { title: "t", repo: "/r", baseSha: "a".repeat(40), headSha: "b".repeat(40), description: "d", project: "p", decisions: [], model: "m", agent: "v" };
 test("resume picks the newest unfinished review", () => {
   const root = join(folder, "runs");
   assert.throws(() => RunFolder.open(root), /No unfinished review/);
