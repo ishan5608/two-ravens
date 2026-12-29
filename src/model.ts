@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { createProviderFromModel, modelProviderDeclaration, type ModelProvider, type ModelResponse } from "@future-agi/omega-core";
-import { isTemporary } from "./errors.ts";
+import { isTemporary, isUsedUp } from "./errors.ts";
 
 /**
  * The models to ask, first choice first. Each has its own free daily limit, so a review moves down the list when one is
@@ -127,7 +127,8 @@ export function createLadder(models = (process.env.TWO_RAVENS_MODEL ?? LADDER.jo
         const next = Math.min(...rungs.filter(({ gone }) => !gone).map(({ restUntil }) => restUntil));
         if (next > Date.now()) await pause(Math.min(next - Date.now(), 20_000), request.signal ?? new AbortController().signal);
       }
-      throw last ?? new Error("Every model's daily limit is used up (PerDay). Go on after midnight Pacific time.");
+      const usedUp = rungs.every(({ gone }) => gone) && (last === undefined || isUsedUp(last));
+      throw usedUp ? new Error("Every model's daily limit is used up (PerDay). Go on after midnight Pacific time.") : last;
     },
   };
 }

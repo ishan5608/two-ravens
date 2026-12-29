@@ -92,6 +92,10 @@ export class ReviewFolder {
     writeWhole(join(this.path, "steps", `${step}.json`), JSON.stringify(value));
   }
 
+  forget(step: string): void {
+    rmSync(join(this.path, "steps", `${step}.json`), { force: true });
+  }
+
   /** Does the work once. After a stop, a finished step is read back instead. */
   async once<T>(step: string, work: () => Promise<T>): Promise<T> {
     const known = this.saved<{ value: T }>(step);

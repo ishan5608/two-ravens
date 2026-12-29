@@ -47,8 +47,8 @@ test("finds what the pull request doesn't mention, and waits for the maintainer"
 });
 
 // 18 steps are saved in all. Killed at the start, in the first round, during a flight, while judging, and at the very end.
-for (const killAt of [0, 1, 2, 5, 9, 10, 12, 13, 15, 17]) {
-  test(`killed with ${killAt} steps saved, the review finishes with the same report and repeats nothing`, { concurrency: 3 }, async () => {
+test("killed at any moment, the review finishes with the same report and repeats nothing", { concurrency: 3 }, async (all) => {
+  await Promise.all([0, 1, 2, 5, 9, 10, 12, 13, 15, 17].map((killAt) => all.test(`with ${killAt} steps saved`, async () => {
     const folder = create(`kill-${killAt}`);
     assert.equal(await work(folder, killAt), "SIGKILL");
     const before = folder.finished;
@@ -63,8 +63,24 @@ for (const killAt of [0, 1, 2, 5, 9, 10, 12, 13, 15, 17]) {
     for (const step of before) if (ROLES[step]) assert.ok(!again.includes(ROLES[step]), `${step} was asked again`);
     // The first two steps, making it run and reading the code, need no agent.
     assert.ok(calls.length > 0 || killAt < 3);
-  });
-}
+  })));
+});
+
+test("when no model has a request left, the review pauses, and nobody's empty hands are saved as a result", async () => {
+  const folder = create("used-up");
+  const all = team();
+  let left = 4;
+  const some = { ...all, generate: async (request: Parameters<typeof all.generate>[0]) => { if (left-- > 0) return all.generate(request); throw new Error("Every model's daily limit is used up (PerDay). Go on after midnight Pacific time."); } };
+  await assert.rejects(runReview(folder, { provider: some }), /PerDay/);
+  const trialsOf = (step: string) => folder.saved<{ value: { trials: unknown[] } }>(step)!.value.trials.length;
+  const back = folder.finished.filter((step) => step.startsWith("huginn-"));
+  assert.ok(back.length < 6 && back.every((step) => trialsOf(step) > 0), back.join());
+  assert.equal(folder.saved("flight"), undefined);
+  // An earlier version did save them. They are asked again too, before anything runs.
+  folder.save(back[0] ?? "huginn-values", { value: { trials: [] } });
+  assert.equal(await runReview(folder, { provider: all }), "waiting");
+  assert.deepEqual(essence(reportOf(folder)), expected);
+});
 
 test("only what the maintainer picked goes into the comment, and only a yes posts it", async () => {
   const posted: string[] = [];

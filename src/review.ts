@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import {
@@ -6,6 +6,7 @@ import {
   type AgentWorkflowCheckpoint, type ModelProvider, type ToolExecutionContext,
 } from "@future-agi/omega-core";
 import { ANGLES } from "./angles.ts";
+import { isUsedUp } from "./errors.ts";
 import { Comparison } from "./comparison.ts";
 import { describeContext, readContext, type Context } from "./context.ts";
 import { docker, type Environment } from "./environment.ts";
@@ -46,11 +47,33 @@ export function plainTitle({ effect, example }: Pick<Difference, "effect" | "exa
 
 const seen = (outcome: Outcome) => (outcome.kind === "returned" ? (outcome.printed ?? "").trimEnd() || "(prints nothing)" : describeOutcome({ ...outcome, printed: undefined }));
 
+/**
+ * An agent that doesn't answer costs the review one view, no more. But when no model has a request left today, the review
+ * stops, and this step is asked again when it's carried on. Saved as "nothing found", it would never be.
+ */
+const goOnWith = <T>(nothing: T) => (error: unknown): T => {
+  if (isUsedUp(error)) throw error;
+  return nothing;
+};
+
+/** Searches that were saved without a single trial get another chance, as long as nothing has run yet. */
+function forgetEmptyHands(folder: ReviewFolder): void {
+  if (folder.saved("flight")) return;
+  const empty = ANGLES.map(({ id }) => `huginn-${id}`).filter((step) => folder.saved<{ value: { trials: unknown[] } }>(step)?.value.trials.length === 0);
+  const promises = folder.saved<{ value: Promises }>("muninn-promises")?.value;
+  if (promises?.trials.length === 0 && promises.claims.some(({ kind }) => kind === "changes")) empty.push("muninn-promises");
+  if (empty.length === 0) return;
+  for (const step of empty) folder.forget(step);
+  // The workflow's own checkpoint counts them as done. Without it, it starts at the top and reads back everything else.
+  rmSync(join(folder.path, "checkpoint.json"), { force: true });
+}
+
 /** Runs or continues a review until it waits for the maintainer, or until it's done. */
 export async function runReview(folder: ReviewFolder, options: ReviewOptions): Promise<"waiting" | "done"> {
   const { start } = folder;
   const { provider, checkWording } = options;
   const unlock = folder.lock();
+  forgetEmptyHands(folder);
   const kept = folder.finished;
   folder.emit("worker", { pid: process.pid, resumed: kept.length > 0, kept });
   const comparison = new Comparison(start.repo, start.baseSha, start.headSha, join(folder.path, "code"));
@@ -136,6 +159,7 @@ export async function runReview(folder: ReviewFolder, options: ReviewOptions): P
             return { trials: await askTrials(id, material, under(run)) };
           } catch (error) {
             // One bird that doesn't come back is no reason to give up. All of them would be.
+            goOnWith(undefined)(error);
             folder.emit("say", { text: `The bird for ${angle.name} didn't come back: ${cut(error instanceof Error ? error.message : String(error), 160)}` });
             return { trials: [] };
           }
@@ -153,7 +177,7 @@ export async function runReview(folder: ReviewFolder, options: ReviewOptions): P
       const promises = await folder.once<Promises>("muninn-promises", async () => {
         const asked = claims.filter(({ kind }) => kind === "changes").slice(0, 5);
         if (asked.length === 0) return { claims, trials: [] };
-        const trials = await ravens.tell("muninn-promises", `${material}\n\n# The claims\n${describeClaims(asked)}`, (reply) => { const found = readClaimTrials(reply, asked); return found.length > 0 ? found : undefined; }, "I found no complete trial in that. Reply with a heading such as \"### Claim 1: what it shows\" and a Python code block for each claim, each with INPUTS and def run(x).", under(run)).catch(() => []);
+        const trials = await ravens.tell("muninn-promises", `${material}\n\n# The claims\n${describeClaims(asked)}`, (reply) => { const found = readClaimTrials(reply, asked); return found.length > 0 ? found : undefined; }, "I found no complete trial in that. Reply with a heading such as \"### Claim 1: what it shows\" and a Python code block for each claim, each with INPUTS and def run(x).", under(run)).catch(goOnWith([]));
         return { claims, trials };
       });
       return { claims: promises.claims.length };
@@ -172,7 +196,7 @@ export async function runReview(folder: ReviewFolder, options: ReviewOptions): P
         const { trials, reports } = have<Flight>("flight");
         const text = describeRound(trials, reports, describeUnreached(comparison, new Set([...context.outside, ...reports.flatMap(({ reached }) => reached)])));
         if (!text) return { trials: [] };
-        return { trials: await askTrials("huginn-closer", `${material}\n\n# The first round\n${text}`, under(run)).catch(() => []) };
+        return { trials: await askTrials("huginn-closer", `${material}\n\n# The first round\n${text}`, under(run)).catch(goOnWith([])) };
       });
       folder.emit("bird", { bird: "huginn-closer", angle: "a closer look", trials: closer.trials.map(({ name }) => name) });
       return { trials: closer.trials.length };

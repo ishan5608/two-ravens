@@ -1,7 +1,10 @@
+/** No model has a free request left today. Asking again only helps after the limits come back. */
+export const isUsedUp = (error: unknown): boolean => /PerDay/.test(error instanceof Error ? error.message : String(error));
+
 /** A short outage: worth waiting for. A used-up daily limit or a wrong key is not. */
 export function isTemporary(error: unknown): boolean {
   const text = error instanceof Error ? `${error.name} ${error.message}` : String(error);
-  return !/PerDay/.test(text) && /\b(429|500|502|503|504)\b|RESOURCE_EXHAUSTED|fetch failed|stream ended|stalled|no first byte|high demand|overloaded|ECONN|ETIMEDOUT|EAI_AGAIN|timed? ?out/i.test(text);
+  return !isUsedUp(error) && /\b(429|500|502|503|504)\b|RESOURCE_EXHAUSTED|fetch failed|stream ended|stalled|no first byte|high demand|overloaded|ECONN|ETIMEDOUT|EAI_AGAIN|timed? ?out/i.test(text);
 }
 
 /** The provider's quota errors are long JSON. This says what to do instead. */
