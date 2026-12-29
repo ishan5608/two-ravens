@@ -53,7 +53,13 @@ const canBend = Boolean(navigator.userAgentData?.brands.some(({ brand }) => bran
 let made = 0;
 
 /** Keeps the bending edge of a floating element in step with its size. */
-export function glass(element, { edge = 26, depth = 40 } = {}) {
+export function glass(element, { edge = 26, depth = 44 } = {}) {
+  // The light on it follows the pointer.
+  element.addEventListener("pointermove", ({ clientX, clientY }) => {
+    const { left, top } = element.getBoundingClientRect();
+    element.style.setProperty("--x", `${Math.round(clientX - left)}px`);
+    element.style.setProperty("--y", `${Math.round(clientY - top)}px`);
+  });
   if (!canBend) return;
   const id = `glass-${++made}`;
   let size = "";

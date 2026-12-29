@@ -1,76 +1,148 @@
-// Huginn and Muninn. Where they fly to comes from the check.
+// Huginn and Muninn. The drawings are Mori's, pixel by pixel. This gives them light, weight and habits.
 import { FRAMES } from "./frames.js";
 
 const SVG = "http://www.w3.org/2000/svg";
+/** The parts of a drawing: far wing, body, wing, feathers, rim light, lower beak, upper beak, legs. The eye comes last. */
 export const COLOURS = ["rd", "rk", "rw", "rf", "rr", "rb", "rc", "rb"];
+const LEGS = 7;
+const EYE = 8;
+const FEATHER = "M3 0h1v2h1v3h-1v3h-1v2h-1v-3h-1v-3h1v-2h1z";
+const LETTER = "M42 20h7v5h-7z";
+
+const node = (tag, attributes, ...children) => {
+  const one = document.createElementNS(SVG, tag);
+  for (const [name, value] of Object.entries(attributes)) one.setAttribute(name, value);
+  one.append(...children);
+  return one;
+};
+/** Moonlight from above, in steps of whole pixels, so that it stays a pixel drawing. */
+function light(name) {
+  const steps = 7;
+  const stops = Array.from({ length: steps }, (_, i) => [i / steps, (i + 1) / steps].map((at) => {
+    const stop = node("stop", { offset: at });
+    stop.style.stopColor = `color-mix(in oklab, var(--${name}-hi) ${Math.round(100 - (i * 100) / (steps - 1))}%, var(--${name}))`;
+    return stop;
+  })).flat();
+  return node("linearGradient", { id: `light-${name}`, gradientUnits: "userSpaceOnUse", x1: 0, y1: 8, x2: 0, y2: 29 }, ...stops);
+}
 
 /** @param {{ perch: HTMLElement, caption: HTMLElement }} place the edge they sit on, and the words next to Huginn */
 export function createRavens({ perch, caption }) {
   const motion = matchMedia("(prefers-reduced-motion: reduce)");
-  const birds = [{ x: null, tx: 0, lift: 0, below: 0, face: 1, f: "down", eye: true, name: "huginn", colour: "red" }, { x: null, tx: 0, lift: 0, below: 0, face: -1, f: "level", eye: true, name: "muninn", colour: "gold" }];
+  const bird = (name, colour, face, f) => ({ name, colour, face, f, x: null, tx: 0, lift: 0, below: 0, wing: 0, sink: 0, eye: true, hop: undefined });
+  const birds = [bird("huginn", "red", 1, "down"), bird("muninn", "gold", -1, "level")];
   let width = 0;
   let hunting = false;
+  let sleeping = false;
   let frame = 0;
   let last = 0;
   let away = 0;
+  let lookedAt = 0; // when a person last moved the pointer
 
-  for (const bird of birds) {
-    const svg = document.createElementNS(SVG, "svg");
-    for (const [key, value] of Object.entries({ viewBox: "0 0 46 36", width: 92, height: 72, "shape-rendering": "crispEdges", "aria-hidden": "true", class: `raven ${bird.name}` })) svg.setAttribute(key, value);
-    for (let i = 0; i < 9; i++) {
-      const path = document.createElementNS(SVG, "path");
-      path.style.fill = `var(--${COLOURS[i] ?? bird.colour})`;
-      if (i === 8) path.setAttribute("class", "eye");
-      svg.append(path);
-    }
+  document.body.append(node("svg", { width: 0, height: 0, style: "position:absolute", "aria-hidden": "true" }, node("defs", {}, light("rk"), light("rw"))));
+  for (const one of birds) {
+    const svg = node("svg", { viewBox: "0 0 46 36", width: 92, height: 72, "shape-rendering": "crispEdges", "aria-hidden": "true", class: `raven ${one.name}` });
+    one.parts = FRAMES.level.map((_, i) => {
+      const path = node("path", i === EYE ? { class: "eye" } : {});
+      const name = COLOURS[i] ?? one.colour;
+      path.style.fill = name === "rk" || name === "rw" ? `url(#light-${name})` : `var(--${name})`;
+      return path;
+    });
+    one.letter = node("path", { d: LETTER, class: "letter" });
+    // The legs stand still while the body sinks a little, so they lie behind it.
+    one.body = node("g", {}, ...one.parts.filter((_, i) => i !== LEGS), one.letter);
+    svg.append(one.parts[LEGS], one.body);
     perch.prepend(svg);
-    bird.el = svg;
+    one.el = svg;
   }
 
-  const settle = (bird) => {
-    bird.f = "down";
-    bird.face = bird.x > width * 0.55 ? -1 : 1;
+  const settle = (one) => {
+    one.f = sleeping || one.name === "huginn" ? "down" : "level";
+    one.face = one.x > width * 0.55 ? -1 : 1;
   };
   const kick = () => {
     if (frame) return;
     last = performance.now();
     frame = requestAnimationFrame(step);
   };
+  const isPerched = (one) => one.f[0] !== "f" && !one.hop;
+
+  /** Ravens lose a feather when they leave in a hurry. */
+  function shed({ x, lift }) {
+    const feather = node("svg", { viewBox: "0 0 6 10", width: 12, height: 20, class: "feather", "shape-rendering": "crispEdges", "aria-hidden": "true" }, node("path", { d: FEATHER }));
+    feather.style.left = `${Math.round(x)}px`;
+    perch.append(feather);
+    const drift = [[0, -30 - lift, 20, 0], [14, -24, -30, 0.9], [-10, -14, 40, 0.9], [8, -6, 70, 0.6], [2, 0, 90, 0]];
+    feather.animate(drift.map(([a, b, turn, opacity]) => ({ transform: `translate(${a}px, ${b}px) rotate(${turn}deg)`, opacity })), { duration: 1900, easing: "ease-in-out" }).finished.finally(() => feather.remove());
+  }
 
   function step(now) {
     frame = 0;
     const dt = Math.min(48, now - last) / 1000;
     last = now;
     let busy = hunting;
-    birds.forEach((bird, i) => {
-      const d = bird.tx - bird.x;
+    birds.forEach((one, i) => {
+      const d = one.tx - one.x;
+      const far = Math.abs(d);
       const led = hunting && i === 0;
       if (motion.matches) {
-        if (d) {
-          bird.x = bird.tx;
-          settle(bird);
+        if (d || one.f[0] === "f" || one.hop) {
+          Object.assign(one, { x: one.tx, hop: undefined });
+          settle(one);
         }
-        bird.lift = bird.below = 0;
-        if (bird.f[0] === "f") settle(bird);
+        one.lift = one.below = one.sink = 0;
         return;
       }
-      bird.below = Math.abs(bird.below) > 1 ? bird.below * Math.max(0, 1 - dt * 5) : 0;
-      if (Math.abs(d) > 2 || led || bird.below) {
-        bird.x += Math.sign(d) * Math.min(Math.abs(d), Math.max(40, Math.min(Math.abs(d) * 7, 2100)) * dt);
-        if (Math.abs(d) > 2) bird.face = d < 0 ? -1 : 1;
-        const up = bird.high ?? (led ? 8 : Math.min(14, 4 + Math.abs(d) * 0.05));
-        bird.lift += (up - bird.lift) * Math.min(1, dt * 9);
-        bird.f = ["f0", "f1", "f2", "f3", "f2", "f1"][Math.floor(now / 68 + i * 2) % 6];
+      // A short way is hopped, as ravens do.
+      if (one.hop) {
+        one.hop.t = Math.min(1, one.hop.t + dt / 0.19);
+        const { t, from, to } = one.hop;
+        one.x = from + (to - from) * t;
+        one.lift = Math.sin(t * Math.PI) * 11;
+        one.sink = t > 0.12 && t < 0.88 ? 0 : 1;
+        busy = true;
+        if (t < 1) return;
+        Object.assign(one, { hop: undefined, lift: 0, sink: 0 });
+        if (Math.abs(one.tx - one.x) <= 2) settle(one);
+        return;
+      }
+      one.below = Math.abs(one.below) > 1 ? one.below * Math.max(0, 1 - dt * 5) : 0;
+      if (far > 2 && far < 76 && !led && !one.below && one.f[0] !== "f") {
+        one.face = d < 0 ? -1 : 1;
+        if (one.f === "down") one.f = "level";
+        one.hop = { t: 0, from: one.x, to: far < 40 ? one.tx : one.x + d / 2 };
+        busy = true;
+        return;
+      }
+      if (far > 2 || led || one.below) {
+        if (one.f[0] !== "f") {
+          one.wing = 0;
+          if (far > 260 && !led) shed(one);
+        }
+        one.sink = 0;
+        one.x += Math.sign(d) * Math.min(far, Math.max(46, Math.min(far * 6.2, one.high === undefined ? 1900 : 620)) * dt);
+        if (far > 2) one.face = d < 0 ? -1 : 1;
+        // Up in an arc and down again, higher the further it is.
+        const up = one.high ?? (led ? 9 + Math.sin(now / 300) * 3 : Math.min(30, 4 + far * 0.075));
+        one.lift += (up - one.lift) * Math.min(1, dt * 7);
+        // Quick beats to get away and to land, long ones in between, with the wings held out.
+        const gliding = far > 150 && far < 520 && !led && one.high === undefined;
+        one.wing += dt * (led ? 13 : far < 110 ? 17 : gliding ? 5 : 15);
+        one.f = ["f0", "f1", "f2", "f3", "f2", "f1"][Math.floor(one.wing + i * 2) % 6];
+        if (gliding && one.f === "f3") one.f = "f2";
         busy = true;
       } else {
-        bird.x = bird.tx;
-        if (bird.lift > 0.6) {
-          bird.lift *= Math.max(0, 1 - dt * 12);
-          bird.f = "f1";
+        one.x = one.tx;
+        if (one.lift > 0.6) {
+          // Wings wide open to brake, then the knees give a little.
+          one.lift *= Math.max(0, 1 - dt * 11);
+          one.f = one.lift > 5 ? "f0" : "f1";
           busy = true;
-        } else if (bird.f[0] === "f") {
-          bird.lift = 0;
-          settle(bird);
+        } else if (one.f[0] === "f") {
+          one.lift = 0;
+          settle(one);
+          one.sink = 2;
+          setTimeout(() => { if (isPerched(one)) { one.sink = 0; draw(); } }, 130);
         }
       }
     });
@@ -79,13 +151,19 @@ export function createRavens({ perch, caption }) {
   }
 
   function draw() {
-    for (const bird of birds) {
-      if (bird.x === null) continue;
-      bird.el.style.transform = `translate(${Math.round(bird.x - 43)}px, ${Math.round(bird.below - bird.lift)}px) scaleX(${bird.face})`;
-      const pose = bird.f + (bird.eye ? "" : "-");
-      if (bird.drawn === pose) continue;
-      bird.drawn = pose;
-      FRAMES[bird.f].forEach((path, i) => bird.el.children[i].setAttribute("d", i === 8 && !bird.eye ? "" : path));
+    for (const one of birds) {
+      if (one.x === null) continue;
+      const up = Math.round(one.lift - one.below);
+      one.el.style.transform = `translate(${Math.round(one.x - 43)}px, ${-up}px) scaleX(${one.face})`;
+      // Its image in the glass goes down as far as the bird goes up.
+      one.el.style.setProperty("--gap", `${Math.max(0, up * 2) - 3}px`);
+      const open = one.eye && !sleeping;
+      const pose = `${one.f} ${open} ${one.sink} ${one.high !== undefined}`;
+      if (one.drawn === pose) continue;
+      one.drawn = pose;
+      FRAMES[one.f].forEach((path, i) => one.parts[i].setAttribute("d", i === EYE && !open ? "" : path));
+      one.body.setAttribute("transform", `translate(0 ${one.sink})`);
+      one.letter.style.display = one.name === "huginn" && one.high !== undefined && one.f[0] === "f" ? "" : "none";
     }
     const [huginn] = birds;
     const left = huginn.tx > width * 0.55;
@@ -95,32 +173,47 @@ export function createRavens({ perch, caption }) {
     caption.style.opacity = huginn.high || Math.abs(huginn.below) > 20 || Math.abs(huginn.tx - huginn.x) > 90 ? 0 : 1;
   }
 
-  const blink = (bird) => setTimeout(() => {
-    if (!motion.matches && bird.f[0] !== "f") {
-      bird.eye = false;
+  // ---------- habits, when nobody needs them ----------
+  const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  const set = (one, change) => { if (isPerched(one)) { Object.assign(one, change); draw(); } };
+  const HABITS = [
+    async (one) => { set(one, { f: "up" }); await wait(900); set(one, { f: "level" }); }, // the sky
+    async (one) => { set(one, { face: -one.face, f: "level" }); await wait(1300); set(one, { face: -one.face }); }, // behind it
+    async (one) => { for (let i = 0; i < 3; i++) { set(one, { f: "down", sink: 2 }); await wait(110); set(one, { sink: 0 }); await wait(170); } }, // a crumb
+    async (one) => { for (let i = 0; i < 4; i++) { set(one, { sink: i % 2 ? 0 : 1 }); await wait(85); } set(one, { sink: 0 }); }, // ruffled feathers
+  ];
+  const isIdle = () => !motion.matches && !hunting && !document.hidden;
+  const live = async (one) => {
+    for (let turn = 0; ; turn++) {
+      await wait(1500 + Math.random() * 1700);
+      if (!isIdle() || !isPerched(one)) continue;
+      // A breath: slower and deeper in sleep.
+      set(one, { sink: 1 });
+      await wait(sleeping ? 1500 : 620);
+      set(one, { sink: 0 });
+      if (sleeping || !isIdle()) continue;
+      set(one, { eye: false });
+      await wait(110);
+      one.eye = true;
       draw();
-      setTimeout(() => {
-        bird.eye = true;
-        draw();
-      }, 120);
+      if (api.free && turn % 2 === 1 && performance.now() - lookedAt > 2500) await HABITS[Math.floor(Math.random() * HABITS.length)](one);
     }
-    blink(bird);
-  }, 2600 + Math.random() * 4200);
-  birds.forEach(blink);
+  };
   motion.addEventListener("change", kick);
 
   // Perched ravens watch the pointer.
   document.addEventListener("pointermove", (event) => {
-    if (motion.matches || hunting || !api.free || event.pointerType === "touch") return;
+    if (motion.matches || hunting || sleeping || !api.free || event.pointerType === "touch") return;
+    lookedAt = performance.now();
     const box = perch.getBoundingClientRect();
     const [x, y] = [event.clientX - box.left, event.clientY - box.top];
     let moved = false;
-    for (const bird of birds) {
-      if (bird.f[0] === "f" || bird.x === null) continue;
+    for (const one of birds) {
+      if (!isPerched(one) || one.x === null) continue;
       const pose = y < -70 ? "up" : y > 74 ? "down" : "level";
-      const face = Math.abs(x - bird.x) < 24 ? bird.face : x > bird.x ? 1 : -1;
-      if (pose === bird.f && face === bird.face) continue;
-      Object.assign(bird, { f: pose, face });
+      const face = Math.abs(x - one.x) < 24 ? one.face : x > one.x ? 1 : -1;
+      if (pose === one.f && face === one.face) continue;
+      Object.assign(one, { f: pose, face });
       moved = true;
     }
     if (moved) draw();
@@ -129,18 +222,26 @@ export function createRavens({ perch, caption }) {
   const api = {
     /** Whether they may look around. While a person reads the marks they don't. */
     free: true,
+    /** Nothing to do until later: they sleep. */
+    sleep(on) {
+      if (sleeping === on) return;
+      sleeping = on;
+      for (const one of birds) if (isPerched(one) && one.x !== null) settle(one);
+      draw();
+    },
     /** Sends both to their places. In a new width they stand there at once, without flying. */
     aim(huginn, muninn, newWidth = width) {
       if (newWidth !== width) {
         width = newWidth;
-        for (const bird of birds) bird.x = null;
+        for (const one of birds) Object.assign(one, { x: null, hop: undefined });
       }
       hunting = false;
-      [birds[0].tx, birds[1].tx] = [huginn, muninn];
-      for (const bird of birds) {
-        if (bird.x !== null) continue;
-        bird.x = bird.tx;
-        settle(bird);
+      if (birds[0].high === undefined) birds[0].tx = huginn;
+      birds[1].tx = muninn;
+      for (const one of birds) {
+        if (one.x !== null) continue;
+        one.x = one.tx;
+        settle(one);
       }
       kick();
     },
@@ -152,7 +253,7 @@ export function createRavens({ perch, caption }) {
     /** Their edge is somewhere else now. They fly over from where they were. */
     come(spots) {
       const { left, top } = perch.getBoundingClientRect();
-      birds.forEach((bird, i) => { if (spots[i] && bird.x !== null) [bird.x, bird.below] = [spots[i][0] - left, spots[i][1] - top]; });
+      birds.forEach((one, i) => { if (spots[i] && one.x !== null) Object.assign(one, { x: spots[i][0] - left, below: spots[i][1] - top, hop: undefined }); });
       draw();
       kick();
     },
@@ -162,19 +263,20 @@ export function createRavens({ perch, caption }) {
       hunting = true;
       kick();
     },
-    /** Huginn carries the comment off, then comes back. */
+    /** Huginn takes the letter, carries it off, then comes back. */
     carry() {
       if (motion.matches) return;
       const [huginn] = birds;
       const home = huginn.tx;
       clearTimeout(away);
-      Object.assign(huginn, { tx: width + 190, high: 46 });
+      Object.assign(huginn, { tx: width + 190, high: 46, hop: undefined });
       kick();
       away = setTimeout(() => {
         Object.assign(huginn, { tx: home, high: undefined });
         kick();
-      }, 1500);
+      }, 2600);
     },
   };
+  birds.forEach(live);
   return api;
 }

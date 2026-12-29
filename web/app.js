@@ -195,8 +195,18 @@ function update() {
   }
   drawHere(now);
   if (spots) ravens.come(spots);
+  ravens.sleep(now === "failed");
+  if (now === "done" && revealed !== S.start.id) reveal();
   dirty.clear();
   if (document.activeElement === document.body && document.hasFocus()) $("page").focus({ preventScroll: true });
+}
+
+/** A result opens from left to right, like a page that is read. */
+let revealed;
+function reveal() {
+  revealed = S.start.id;
+  if (lessMotion.matches || !S.marks.n) return;
+  $("marks").animate([{ clipPath: "inset(-30px 100% -30px -10px)" }, { clipPath: "inset(-30px -10px -30px -10px)" }], { duration: 850, easing: "cubic-bezier(.35,0,.2,1)" });
 }
 
 /** From the start page to a check: the link field moves up into the bar, and the ravens fly to the marks. */
@@ -482,6 +492,9 @@ function drawEvidence(now) {
     : [JSON.stringify([sel, S.tab, S.example, S.writing, S.copied, [...S.whole], sel?.kind === "mark" ? S.cur : 0, S.writing ? [...S.choices] : 0]), sel?.kind === "mark" ? paneMark : paneItem];
   drawTabs(now === "done" && ["finding", "promise", "mark"].includes(sel?.kind) ? tabsOf(sel) : []);
   fill($("evidence"), `${S.start?.id} ${key}`, make);
+  const shown = JSON.stringify([S.start?.id, now, sel, S.tab]);
+  if (shown !== $("evidence").shown && $("evidence").shown && !lessMotion.matches) $("evidence").animate([{ opacity: 0, transform: "translateY(7px)" }, { opacity: 1, transform: "none" }], { duration: 240, easing: "cubic-bezier(.2,.8,.3,1)" });
+  $("evidence").shown = shown;
 }
 function tabsOf(sel) {
   if (sel.kind === "mark") return [["result", "Result"], ["script", "Script"]];

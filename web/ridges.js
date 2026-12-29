@@ -25,15 +25,25 @@ function ridge(seed, rough) {
 // From the farthest to the nearest: where it stands, how high its hills are, and how rough.
 const RIDGES = [[7, 470, 46, 0.42], [23, 560, 58, 0.46], [51, 665, 62, 0.44], [90, 775, 52, 0.48]];
 
+/** Banks of fog between the ridges. They drift, very slowly. */
+const FOG = [[430, 90, 34, 150], [560, 80, -46, 190], [690, 100, 40, 230]];
+
 export function drawRidges(svg) {
   svg.setAttribute("viewBox", `0 0 ${WIDE} ${HIGH}`);
   svg.setAttribute("preserveAspectRatio", "xMidYMax slice");
-  svg.innerHTML = `<defs>${RIDGES.map((_, i) => `<linearGradient id="ridge-${i}" x1="0" y1="0" x2="0" y2="1"><stop stop-color="var(--ridge-${i})"/><stop offset="1" stop-color="var(--fog)"/></linearGradient>`).join("")}</defs>`;
+  svg.innerHTML = `<defs>${RIDGES.map((_, i) => `<linearGradient id="ridge-${i}" x1="0" y1="0" x2="0" y2="1"><stop stop-color="var(--ridge-${i})"/><stop offset="1" stop-color="var(--fog)"/></linearGradient>`).join("")}<radialGradient id="bank"><stop stop-color="var(--mist)"/><stop offset="1" stop-color="var(--mist)" stop-opacity="0"/></radialGradient></defs>`;
   RIDGES.forEach(([seed, stands, high, rough], i) => {
     const path = document.createElementNS(SVG, "path");
     const line = ridge(seed, rough).map((up, at) => `${at * STEP} ${Math.round((stands - up * high) * 10) / 10}`);
     path.setAttribute("d", `M0 ${HIGH}L${line.join("L")}L${WIDE} ${HIGH}z`);
     path.setAttribute("fill", `url(#ridge-${i})`);
     svg.append(path);
+    if (!FOG[i]) return;
+    const [at, high_, way, seconds] = FOG[i];
+    const bank = document.createElementNS(SVG, "g");
+    bank.setAttribute("class", "bank");
+    bank.style.cssText = `--way:${way}%;animation-duration:${seconds}s`;
+    bank.innerHTML = [260, 820, 1390].map((x, n) => `<ellipse cx="${x + i * 130}" cy="${at + n * 14}" rx="${420 - n * 40}" ry="${high_ - n * 8}" fill="url(#bank)"/>`).join("");
+    svg.append(bank);
   });
 }
