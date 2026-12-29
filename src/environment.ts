@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -14,9 +14,30 @@ export interface Environment {
   note?: string;
 }
 
-function docker(args: string[], timeout: number): Promise<string> {
+export function docker(args: string[], timeout: number): Promise<string> {
   return new Promise((resolve, reject) => {
     execFile("docker", args, { timeout, maxBuffer: 16 * 1024 * 1024 }, (error, stdout, stderr) => (error ? reject(new Error(stderr.trim() || error.message)) : resolve(stdout)));
+  });
+}
+
+/** Runs docker and hands over its output line by line, while it still runs. */
+export function dockerLines(args: string[], timeout: number, onLine: (line: string) => void): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const child = spawn("docker", args, { stdio: ["ignore", "pipe", "pipe"], timeout, killSignal: "SIGKILL" });
+    let rest = "";
+    let errors = "";
+    child.stdout.setEncoding("utf8").on("data", (text: string) => {
+      const lines = (rest + text).split("\n");
+      rest = lines.pop()!;
+      lines.forEach(onLine);
+    });
+    child.stderr.setEncoding("utf8").on("data", (text: string) => (errors = (errors + text).slice(-4000)));
+    child.on("error", reject);
+    child.on("close", (code, signal) => {
+      if (rest) onLine(rest);
+      if (code === 0) resolve();
+      else reject(new Error(errors.trim() || (signal ? `docker was stopped by ${signal}` : `docker ended with code ${code}`)));
+    });
   });
 }
 

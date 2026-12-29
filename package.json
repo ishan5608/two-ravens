@@ -8,6 +8,7 @@
     "node": ">=22.18"
   },
   "scripts": {
+    "start": "node src/server.ts",
     "review": "node src/cli.ts review",
     "resume": "node src/cli.ts resume",
     "decide": "node src/cli.ts decide",

@@ -1,4 +1,5 @@
-import type { Review } from "./review.ts";
+import type { Report } from "./report.ts";
+import { effectOf, type Effect, type Flight } from "./swarm.ts";
 
 export interface BlindCase {
   id: string;
@@ -13,31 +14,35 @@ export interface BlindCase {
 }
 
 /**
- * right       regression: reported the known break as a surprise. clean: ran the change and found nothing.
- *             announced: found the change and saw that the pull request warns about it.
- * downplayed  proved the known break, but called it announced
- * other       proved a change, but not the known break. A person has to read it
- * alarm       proved a change in a clean pull request. A person has to read it: it can be real
- * missed      ran the change and proved nothing
- * unchecked   no probe ran the change, and the review says so
- * unfinished  stopped without a report
+ * right    regression: the known break is among the surprises. clean: no surprise that matters.
+ *          announced: the change is shown as a promise that was kept, and nothing else is reported.
+ * promised the known break was found, but taken for something the pull request announces
+ * minor    the known break was found, but not thought worth reporting
+ * other    regression: something else was reported, not the known break. A person has to read it: it can be real
+ * alarm    clean or announced: a surprise that matters. A person has to read it: it can be real
+ * missed   nothing was found
+ * open     no input could run the change, and the report says so
  */
-export type Score = "right" | "downplayed" | "other" | "alarm" | "missed" | "unchecked" | "unfinished";
+export type Score = "right" | "promised" | "minor" | "other" | "alarm" | "missed" | "open";
 
-export async function scoreOf(item: BlindCase, review: Review, isKnownBreak: (probe: string) => Promise<boolean>): Promise<Score> {
-  if (!review.finished) return "unfinished";
-  const changed = review.receipts.some((receipt) => receipt.verdict === "changed");
-  if (!changed) {
-    if (!review.receipts.some((receipt) => receipt.reached.length > 0)) return "unchecked";
-    return item.kind === "clean" ? "right" : "missed";
-  }
-  if (item.kind === "clean") return "alarm";
-  if (item.kind === "announced") return review.findings.some((finding) => finding.announced === "yes") ? "right" : "other";
-  let known = false;
-  for (const finding of review.findings) {
-    if (!(await isKnownBreak(review.receipts[finding.probe - 1].probe))) continue;
-    if (finding.announced !== "yes") return "right";
-    known = true;
-  }
-  return known ? "downplayed" : "other";
+const RANK: Effect[] = ["breaks", "hangs", "loses", "value", "error type", "adds", "order", "side effect", "shape", "works now", "rounding", "message"];
+
+/** Whether the project's later fix is about this difference: it changes the result, back to the old one or closer to it. */
+export function isRepaired(difference: Flight, repair: Flight | undefined): boolean {
+  const changed = repair && effectOf(repair.old, repair.new);
+  if (!repair || !changed || changed === "message") return false;
+  const left = effectOf(difference.old, repair.new);
+  return !left || RANK.indexOf(left) > RANK.indexOf(effectOf(difference.old, difference.new)!);
+}
+
+/** `known` are the findings that the project's later fix is about. `promised` says whether a kept promise is one too. */
+export function scoreOf(kind: BlindCase["kind"], report: Report, known: number[], promised: boolean): Score {
+  const loud = report.surprises.filter(({ matters }) => matters !== "low");
+  if (report.counts.inputs === 0) return "open";
+  if (kind === "clean") return loud.length > 0 ? "alarm" : "right";
+  if (kind === "announced") return loud.length > 0 ? "alarm" : report.promises.some((promise) => promise.kind === "changes" && promise.verdict === "kept") ? "right" : "missed";
+  if (report.surprises.some(({ id }) => known.includes(id))) return "right";
+  if (known.length > 0) return "minor";
+  if (promised) return "promised";
+  return loud.length > 0 ? "other" : "missed";
 }

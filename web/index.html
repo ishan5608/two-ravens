@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Two Ravens</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="style.css">
+<link rel="icon" href="raven.svg" type="image/svg+xml">
+</head>
+<body>
+<svg width="0" height="0" aria-hidden="true" style="position:absolute">
+  <symbol id="raven" viewBox="0 0 200 130">
+    <path class="far" d="M104 58C100 40 108 18 132 3c-4 9-5 14-5 18l12-7c-7 9-10 14-11 19l11-4c-8 8-12 15-14 24-3 8-10 13-21 14z"/>
+    <path d="M4 88l30-13c20-11 42-16 65-17 14 0 25-4 37-8 11-3 21-1 28 4l24 5c-9 4-17 6-24 6-7 11-23 19-46 22-25 3-48 1-67-2l-19 9-5-5-12 6z"/>
+    <path class="near" d="M121 66C108 50 96 24 60 2c6 10 8 15 9 20L50 10c8 11 12 17 14 23L46 25c9 10 14 17 17 24l-15-4c11 10 19 17 25 23 11 9 30 11 48-2z"/>
+  </symbol>
+</svg>
+<header>
+  <a href="./" class="name"><svg viewBox="0 0 200 130" aria-hidden="true"><use href="#raven"/></svg>Two Ravens</a>
+  <form id="ask">
+    <label for="link">Pull request</label>
+    <input id="link" type="url" required placeholder="https://github.com/owner/project/pull/123" autocomplete="off" spellcheck="false">
+    <button>Check it</button>
+  </form>
+  <label class="past" for="past" hidden>Earlier reviews <select id="past"></select></label>
+</header>
+
+<main>
+  <section id="top">
+    <div class="says">
+      <p id="subject">Coding agents write confident descriptions. This checks them by running the code.</p>
+      <h1 id="headline">Does this pull request do what it says, and nothing else?</h1>
+      <p id="now"></p>
+    </div>
+    <dl id="numbers" hidden>
+      <div><dt>inputs, on both versions</dt><dd id="inputs">0</dd></div>
+      <div class="red"><dt>gave a different result</dt><dd id="differ">0</dd></div>
+    </dl>
+  </section>
+
+  <section id="snow">
+    <canvas id="field" aria-label="One footprint for every input that ran on both versions. Red ones gave a different result."></canvas>
+    <ol id="birds"></ol>
+    <p id="tip" role="status" hidden></p>
+    <div id="plugbar">
+      <p id="process"></p>
+      <button id="plug" hidden>Pull the plug</button>
+      <button id="again" hidden>Start it again</button>
+    </div>
+  </section>
+
+  <section id="found" hidden>
+    <div>
+      <h2>What it promises</h2>
+      <ul id="promises"></ul>
+    </div>
+    <div>
+      <h2>What it doesn't mention</h2>
+      <div id="surprises"></div>
+      <form id="decide" hidden>
+        <p id="choice"></p>
+        <button id="post" value="post">Post the comment on GitHub</button>
+        <button id="keep" value="keep" class="quiet">Save without posting</button>
+      </form>
+      <div id="decided" hidden></div>
+    </div>
+  </section>
+
+  <section id="rest" hidden>
+    <div id="more"></div>
+    <div>
+      <h2>Safe on disk</h2>
+      <ol id="steps"></ol>
+    </div>
+  </section>
+</main>
+
+<dialog id="look"><form method="dialog"><h2 id="lookname"></h2><button aria-label="Close">Close</button></form><div id="lookbody"></div></dialog>
+<script src="app.js" type="module"></script>
+</body>
+</html>

@@ -21,7 +21,7 @@ async function api(path: string): Promise<any> {
   throw new Error(`GitHub answered ${response.status} for ${path}`);
 }
 
-export interface FetchedPullRequest { title: string; project: string; repo: string; baseSha: string; headSha: string; description: string }
+export interface FetchedPullRequest { title: string; project: string; repo: string; baseSha: string; headSha: string; description: string; author: string }
 
 /** Downloads only the two versions a review compares, not the project's history. */
 export async function fetchPullRequest(pull: PullRequest, cache: string): Promise<FetchedPullRequest> {
@@ -36,7 +36,7 @@ export async function fetchPullRequest(pull: PullRequest, cache: string): Promis
     execFileSync("git", ["init", "-q", "--bare", repo]);
   }
   execFileSync("git", ["-C", repo, "fetch", "-q", "--no-tags", "--depth", "1", `https://github.com/${pull.owner}/${pull.repo}.git`, baseSha, headSha], { stdio: ["ignore", "ignore", "inherit"] });
-  return { title: `${pull.owner}/${pull.repo}#${pull.number}`, project: `${pull.owner}/${pull.repo}`, repo, baseSha, headSha, description: `${info.title}\n\n${info.body ?? ""}`.trim() };
+  return { title: `${pull.owner}/${pull.repo}#${pull.number}`, project: `${pull.owner}/${pull.repo}`, repo, baseSha, headSha, description: `${info.title}\n\n${info.body ?? ""}`.trim(), author: info.user?.login ?? "" };
 }
 
 export async function postComment(pull: PullRequest, body: string): Promise<string> {

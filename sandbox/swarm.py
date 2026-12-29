@@ -1,0 +1,554 @@
+"""Runs inside the container. Tries many inputs against ONE version of the project and prints what each one did.
+
+A trial is a small Python module with INPUTS (a list of inputs) and run(x) (one use of the project's public API).
+Every input runs in its own forked process, so nothing leaks from one to the next and a hang or crash stops only itself.
+More inputs are made from the given ones by changing one thing at a time. Both versions get exactly the same inputs."""
+import ast
+import builtins
+import collections
+import copy
+import enum
+import inspect
+import io
+import json
+import math
+import os
+import random
+import re
+import select
+import signal
+import sys
+import time
+import types
+import warnings
+
+MAX_TEXT = 1500
+INPUT_SECONDS = 2.0
+LOAD_SECONDS = 12.0
+FLIGHT_SECONDS = 40.0  # for all trials together
+
+
+# ---------- showing values ----------
+def clean(text):
+    # Memory addresses change on every run and say nothing about behaviour.
+    text = re.sub(r"\b0x[0-9a-fA-F]{6,}", "0x…", text)
+    return text if len(text) <= MAX_TEXT else text[:MAX_TEXT] + f"… ({len(text)} characters)"
+
+
+def is_iterator(value):
+    try:
+        return hasattr(value, "__next__") and iter(value) is value
+    except BaseException:
+        return False
+
+
+def show(value, depth=0, seen=(), read=True):
+    """Text that is equal for equal behaviour: no addresses, sets in a fixed order, iterators read to the end.
+
+    With read=False iterators are only named: showing an input must not use it up."""
+    kind = type(value)
+    if value is None or kind in (bool, int, float, complex, str, bytes):
+        text = repr(value)
+        return text if len(text) <= 3000 else text[:3000] + f"… ({len(text)} characters)"
+    if id(value) in seen or depth > 5:
+        return "…"
+    seen = (*seen, id(value))
+    deeper = lambda item: show(item, depth + 1, seen, read)
+    name = kind.__name__
+    if kind in (list, tuple, collections.deque):
+        items = [deeper(item) for item in list(value)[:200]] + (["…"] if len(value) > 200 else [])
+        inner = ", ".join(items)
+        return f"[{inner}]" if kind is list else (f"({inner}{',' if len(items) == 1 else ''})" if kind is tuple else f"deque([{inner}])")
+    if kind in (set, frozenset):
+        return (name if kind is frozenset else "") + "{" + ", ".join(sorted(map(deeper, value))) + "}" if value else f"{name}()"
+    if isinstance(value, dict):
+        inner = ", ".join(f"{deeper(key)}: {deeper(item)}" for key, item in list(value.items())[:200])
+        return "{" + inner + "}" if kind is dict else f"{name}({{{inner}}})"
+    if isinstance(value, enum.Enum):
+        return str(kind.__name__) + "." + value.name
+    if isinstance(value, type):
+        return f"<class {value.__module__}.{value.__qualname__}>"
+    if isinstance(value, (types.FunctionType, types.BuiltinFunctionType, types.MethodType, types.ModuleType)):
+        return f"<{name} {getattr(value, '__qualname__', getattr(value, '__name__', '?'))}>"
+    if isinstance(value, BaseException):
+        return f"{name}({', '.join(map(deeper, value.args))})"
+    if is_iterator(value) and not read:
+        return repr(value) if isinstance(value, OneShot) else f"<{name}>"
+    if is_iterator(value):
+        items = []
+        try:
+            for item in value:
+                items.append(deeper(item))
+                if len(items) == 200:
+                    items.append("…")
+                    break
+        except Exception as error:
+            items.append(f"then {type(error).__name__}: {error}")
+        return f"iterator[{', '.join(items)}]"
+    if kind.__repr__ is not object.__repr__:
+        try:
+            return clean(repr(value))
+        except Exception as error:
+            return f"<{name}, repr raises {type(error).__name__}>"
+    fields = {key: item for key, item in getattr(value, "__dict__", {}).items() if not key.startswith("_")}
+    return f"<{name} {deeper(fields)}>" if fields else f"<{name}>"
+
+
+def source(value, names, depth=0):
+    """Python code that makes this value again, or None. `names` are the functions and classes the trial defines."""
+    kind = type(value)
+    deeper = lambda item: source(item, names, depth + 1)
+    if value is None or kind in (bool, int, str, bytes, bytearray, complex, range):
+        return repr(value)
+    if kind is float:
+        return repr(value) if math.isfinite(value) else f'float("{value}")'
+    if depth > 6:
+        return None
+    if kind in (list, tuple, set, frozenset):
+        items = [deeper(item) for item in value]
+        if None in items:
+            return None
+        if kind is list:
+            return f"[{', '.join(items)}]"
+        if kind is tuple:
+            return f"({', '.join(items)}{',' if len(items) == 1 else ''})"
+        return f"{kind.__name__}([{', '.join(sorted(items))}])"
+    if kind is dict:
+        items = [(deeper(key), deeper(item)) for key, item in value.items()]
+        return None if any(None in item for item in items) else "{" + ", ".join(f"{key}: {item}" for key, item in items) + "}"
+    if kind is OneShot:
+        items = deeper(value.items)
+        return items and f"iter({items})"
+    if kind is TextSubclass:
+        return f'type("Text", (str,), {{}})({str.__repr__(value)})'
+    name = getattr(value, "__name__", None)
+    if isinstance(name, str) and name.isidentifier() and (names.get(name) is value or getattr(builtins, name, None) is value):
+        return name
+    return None
+
+
+# ---------- making more inputs ----------
+class TextSubclass(str):
+    """A str subclass, as enums and some libraries use."""
+    def __repr__(self):
+        return f"TextSubclass({str.__repr__(self)})"
+
+
+class OneShot:
+    """Can be looped over once, like an open file or a generator."""
+    def __init__(self, items):
+        self.items = list(items)
+        self.left = iter(self.items)
+    def __iter__(self):
+        return self
+    def __next__(self):
+        return next(self.left)
+    def __repr__(self):
+        return f"OneShot({self.items!r})"
+
+
+def spots(value, path=()):
+    """Every place in nested lists, tuples and dicts, outermost first."""
+    queue = collections.deque([(path, value)])
+    while queue:
+        where, item = queue.popleft()
+        yield where, item
+        if type(item) in (list, tuple):
+            queue.extend(((*where, i), child) for i, child in enumerate(item[:12]))
+        elif type(item) is dict:
+            queue.extend(((*where, key), child) for key, child in list(item.items())[:12])
+
+
+def put(value, path, new):
+    if not path:
+        return new
+    head, rest = path[0], path[1:]
+    if type(value) is dict:
+        return {key: put(item, rest, new) if key is head or key == head else item for key, item in value.items()}
+    items = [put(item, rest, new) if i == head else item for i, item in enumerate(value)]
+    return tuple(items) if type(value) is tuple else items
+
+
+TOKEN = re.compile(r"\w+|\s+|[^\w\s]")
+
+
+def text_changes(text, words, dice):
+    parts = TOKEN.findall(text)
+    yield text.upper()
+    yield text.lower()
+    yield ""
+    yield TextSubclass(text)
+    for word in dice.sample(words, min(len(words), 6)):
+        at = dice.randrange(len(parts) + 1)
+        yield "".join(parts[:at] + [word] + parts[at:])
+    if parts:
+        at = dice.randrange(len(parts))
+        yield "".join(parts[:at] + parts[at + 1:])
+        yield "".join(parts[:at] + [parts[at]] + parts[at:])
+        for word in dice.sample(words, min(len(words), 6)):
+            at = dice.randrange(len(parts))
+            yield "".join(parts[:at] + [word] + parts[at + 1:])
+        at = dice.randrange(len(parts))
+        yield "".join(parts[:at] + [parts[at].swapcase()] + parts[at + 1:])
+    yield text + text
+    yield " " + text + "\n"
+    yield text.replace(" ", "  ") if " " in text else text + " "
+    yield text.replace(" ", "\n") if " " in text else text + "\n"
+    yield "é" + text
+    yield text.encode()
+
+
+def changes(item, words, numbers, dice):
+    """Other values a caller could pass in the place of this one, the most different first."""
+    kind = type(item)
+    yield None
+    if kind is bool:
+        yield not item
+        yield int(item)
+    elif kind is int:
+        yield from (0, 1, -1, item + 1, item - 1, -item, item * 2, float(item), str(item), 10 ** 6, 2 ** 64, True)
+        yield from numbers
+    elif kind is float:
+        yield from (0.0, -0.0, -item, item + 1, int(item) if math.isfinite(item) else 0, float("nan"), float("inf"), str(item))
+        yield from numbers
+    elif kind is str:
+        yield from text_changes(item, words, dice)
+    elif kind is bytes:
+        yield from (b"", item + item, item.decode("latin-1"), bytearray(item))
+    elif kind in (list, tuple):
+        yield kind()
+        yield item[:1]
+        yield kind(reversed(item))
+        yield item + item
+        if item:
+            yield item + kind([item[0]])
+            yield item[1:]
+            yield item[:-1]
+        yield item + kind([None])
+        yield tuple(item) if kind is list else list(item)
+        yield OneShot(item)
+        if 0 < len(item) <= 20:
+            yield item * 40
+    elif kind is dict:
+        yield {}
+        yield dict(reversed(list(item.items())))
+        for key in list(item)[:4]:
+            yield {other: value for other, value in item.items() if other is not key}
+        yield {**item, "extra": 1}
+    elif kind in (set, frozenset):
+        yield kind()
+        yield list(item)
+    elif callable(item):
+        return
+    elif item is None:
+        yield from (0, 1, "", "a", [], {}, True, False)
+
+
+def vary(inputs, limit, words, numbers, dice):
+    """One change at a time, taking turns between places, so that no single place uses up the budget."""
+    turns, made, known = [], [], {safe_repr(item) for item in inputs}
+    for item in inputs:
+        for path, part in spots(item):
+            turns.append((item, path, changes(part, words, numbers, dice)))
+    dice.shuffle(turns)
+    while turns and len(made) < limit:
+        for turn in list(turns):
+            item, path, options = turn
+            try:
+                new = put(item, path, next(options))
+                text = safe_repr(new)
+            except StopIteration:
+                turns.remove(turn)
+                continue
+            except Exception:
+                continue
+            if text not in known:
+                known.add(text)
+                made.append(new)
+                if len(made) >= limit:
+                    break
+    return made
+
+
+def smaller(value):
+    """Simpler versions of an input, each one step away: something left out, or replaced by a plainer value."""
+    for path, part in spots(value):
+        kind = type(part)
+        options = []
+        if kind in (list, tuple) and part:
+            options = [part[:len(part) // 2], part[len(part) // 2:]] + [part[:i] + part[i + 1:] for i in range(min(len(part), 12))]
+        elif kind is dict and part:
+            options = [{other: item for other, item in part.items() if other is not key} for key in list(part)[:12]]
+        elif kind is str and part:
+            pieces = TOKEN.findall(part)
+            options = [part[:len(part) // 2], part[len(part) // 2:]] + ["".join(pieces[:i] + pieces[i + 1:]) for i in range(min(len(pieces), 40))]
+            options += [part[:i] + part[i + 1:] for i in range(min(len(part), 12))] + ["a" * len(part)]
+        elif kind is bytes and part:
+            options = [part[:len(part) // 2], part[len(part) // 2:]]
+        elif kind is int and part not in (0, 1):
+            options = [0, 1, part // 2, part - 1]
+        elif kind is float and part not in (0.0, 1.0):
+            options = [0.0, 1.0]
+        elif kind is OneShot and part.items:
+            options = [OneShot(part.items[:len(part.items) // 2]), OneShot(part.items[1:])]
+        for option in options:
+            yield put(value, path, option)
+
+
+def safe_repr(value):
+    try:
+        return clean(show(value, read=False))
+    except BaseException as error:
+        return f"<{type(value).__name__}, repr raises {type(error).__name__}>"
+
+
+# ---------- running ----------
+class LetErrorsOut(ast.NodeTransformer):
+    """Takes try/except apart: an exception is a result, and a trial that catches it would hide what a caller sees."""
+    changed = False
+
+    def visit_Try(self, node):
+        self.generic_visit(node)
+        if not node.handlers:
+            return node
+        self.changed = True
+        return [*node.body, *node.orelse, *node.finalbody]
+
+
+def tidy(code):
+    tree = LetErrorsOut()
+    new = tree.visit(ast.parse(code))
+    return ast.unparse(ast.fix_missing_locations(new)) if tree.changed else None
+
+
+def tracer(places, reached):
+    """Notes which changed places run inside functions. Import-time code doesn't count: every trial runs that."""
+    def note(filename, first, last):
+        for index, start, count in places[filename]:
+            if start <= last and first < start + count:
+                reached.add(index)
+
+    def on_line(frame, event, _):
+        if event == "line":
+            note(frame.f_code.co_filename, frame.f_lineno, frame.f_lineno)
+        return on_line
+
+    def on_call(frame, _event, _):
+        code = frame.f_code
+        if code.co_filename not in places or not code.co_flags & inspect.CO_OPTIMIZED:
+            return None
+        body = [line for *_, line in code.co_lines() if line and line > code.co_firstlineno]
+        note(code.co_filename, code.co_firstlineno, max(code.co_firstlineno, min(body, default=0) - 1))
+        return on_line
+
+    return on_call
+
+
+def attempt(run, item, places):
+    """What one input does. The result is read to the end inside the trace, so lazy code runs too."""
+    before, reached, out = safe_repr(item), set(), io.StringIO()
+    result = {}
+    sys.stdout = sys.stderr = out
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        sys.settrace(tracer(places, reached) if places else None)
+        try:
+            result = {"kind": "returned", "text": clean(show(run(item)))}
+        except BaseException as error:
+            sys.settrace(None)
+            result = {"kind": "raised", "type": type(error).__name__, "text": clean(str(error))}
+        finally:
+            sys.settrace(None)
+    if out.getvalue():
+        result["printed"] = clean(out.getvalue())
+    if caught:
+        result["warned"] = sorted({type_name.category.__name__ for type_name in caught})
+    after = safe_repr(item)
+    if after != before and not is_iterator(item):
+        result["argument"] = after
+    return result, sorted(reached)
+
+
+def script_for(code, x):
+    """The trial as a short script for one input: only what this input needs, with print() instead of return."""
+    tree = ast.parse(code)
+    run = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "run")
+    rest = [node for node in tree.body if node is not run and not (isinstance(node, ast.Assign) and any(isinstance(target, ast.Name) and target.id == "INPUTS" for target in node.targets))]
+    returns = [node for node in ast.walk(run) if isinstance(node, ast.Return)]
+    argument = run.args.args[0].arg if run.args.args else "x"
+    last = run.body[-1]
+    if len(returns) == 1 and returns[0] is last and last.value is not None:
+        body = list(run.body[:-1])
+        used = [node for step in run.body for node in ast.walk(step) if isinstance(node, ast.Name) and node.id == argument]
+        given = ast.parse(x, mode="eval").body
+        first = body[0] if body else None
+        if first is not None and len(used) == 1 and isinstance(first, ast.Assign) and first.value is used[0]:
+            first.value = given  # "a, b = x" becomes "a, b = (1, 2)"
+        elif used:
+            body.insert(0, ast.Assign(targets=[ast.Name(argument, ast.Store())], value=given))
+        body.append(ast.Expr(ast.Call(ast.Name("print", ast.Load()), [last.value], [])))
+    else:
+        body = [run, ast.parse(f"print(run({x}))").body[0]]
+    steps = [*rest, *body]
+    while True:
+        # Drop imports, functions and constants that nothing uses any more.
+        names = {node.id for step in steps for node in ast.walk(step) if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load)}
+        left = []
+        for step in steps:
+            if isinstance(step, (ast.Import, ast.ImportFrom)):
+                step.names = [alias for alias in step.names if alias.name == "*" or (alias.asname or alias.name).split(".")[0] in names]
+                if not step.names:
+                    continue
+            elif step in rest and isinstance(step, (ast.FunctionDef, ast.ClassDef)) and step.name not in names:
+                continue
+            elif step in rest and isinstance(step, ast.Assign) and all(isinstance(target, ast.Name) and target.id not in names for target in step.targets):
+                continue
+            left.append(step)
+        if len(left) == len(steps):
+            break
+        steps = left
+    return "\n".join(ast.unparse(ast.fix_missing_locations(step)) for step in steps)
+
+
+def forked(work, seconds):
+    """Runs work() in a child process and returns its JSON answer, or how the child ended."""
+    read, write = os.pipe()
+    pid = os.fork()
+    if pid == 0:
+        code = 1
+        try:
+            os.close(read)
+            data = json.dumps(work()).encode()
+            while data:
+                data = data[os.write(write, data):]
+            code = 0
+        except BaseException:
+            pass
+        finally:
+            os._exit(code)
+    os.close(write)
+    chunks, deadline = [], time.monotonic() + seconds
+    timed_out = False
+    while True:
+        left = deadline - time.monotonic()
+        if left <= 0 or not select.select([read], [], [], left)[0]:
+            timed_out = True
+            break
+        chunk = os.read(read, 65536)
+        if not chunk:
+            break
+        chunks.append(chunk)
+    os.close(read)
+    if timed_out:
+        os.kill(pid, signal.SIGKILL)
+    _, status = os.waitpid(pid, 0)
+    if timed_out:
+        return {"kind": "timeout"}
+    try:
+        return json.loads(b"".join(chunks))
+    except ValueError:
+        return {"kind": "crashed", "signal": os.WTERMSIG(status) if os.WIFSIGNALED(status) else 0}
+
+
+def script(spec, emit):
+    """Makes a trial into a short script for one input, and runs it the way a person would."""
+    code = script_for(spec["code"], spec["script"])
+
+    def run(_):
+        exec(compile(code, "example.py", "exec"), {"__name__": "__main__"})
+
+    emit({"trial": spec["id"], "load": {"kind": "ok"}, "given": 1, "total": 1, "code": code})
+    started = time.monotonic()
+    answer = forked(lambda: attempt(run, 0, {}), 10)
+    emit({"trial": spec["id"], "input": 0, "origin": "given", "x": spec["script"], "outcome": answer[0] if isinstance(answer, list) else answer, "places": [], "ms": round((time.monotonic() - started) * 1000)})
+
+
+def trial(job, spec, emit):
+    """Loads one trial, then runs its inputs. Called in a process of its own."""
+    if spec.get("script") is not None:
+        return script(spec, emit)
+    places = {}
+    for index, path, start, count in job["places"]:
+        places.setdefault("/repo/" + path, []).append((index, start, count))
+    random.seed(0)
+    signal.signal(signal.SIGALRM, lambda *_: (_ for _ in ()).throw(TimeoutError("loading took too long")))
+    signal.setitimer(signal.ITIMER_REAL, LOAD_SECONDS)
+    namespace = {"__name__": "two_ravens_trial", "TextSubclass": TextSubclass, "OneShot": OneShot}
+    real_out, sys.stdout = sys.stdout, io.StringIO()
+    try:
+        code = tidy(spec["code"])
+        exec(compile(code or spec["code"], "trial.py", "exec"), namespace)
+        run, given = namespace["run"], namespace["INPUTS"]
+        given = list(given() if callable(given) else given)[:300]
+    except BaseException as error:
+        emit({"trial": spec["id"], "load": {"kind": "load-error", "type": type(error).__name__, "text": clean(str(error))}})
+        return
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        sys.stdout = real_out
+    explicit = spec.get("explicit")
+    if explicit is not None:
+        inputs = [(None, "given", eval(text, namespace)) for text in explicit]
+        inputs = [(i, origin, item) for i, (_, origin, item) in enumerate(inputs)]
+    else:
+        # Copies, so that making new inputs can't use up the given ones.
+        dice = random.Random(7)
+        extra = vary([item for item in given if not is_iterator(item)], job.get("vary", 0), job.get("words", []), job.get("numbers", []), dice)
+        inputs = [(i, "given", item) for i, item in enumerate(given)] + [(len(given) + i, "varied", item) for i, item in enumerate(extra)]
+        steps = spec.get("shrink")
+        if steps is not None:
+            # An input is named by where it started and which simpler version was taken at each step.
+            current = next(item for index, _, item in inputs if index == steps[0])
+            for step in steps[1:]:
+                current = next(item for i, item in enumerate(smaller(current)) if i == step)
+            inputs = [(i, "smaller", item) for i, item in enumerate(smaller(current)) if i < 90]
+        chosen = spec.get("only")
+        if chosen is not None:
+            chosen = set(chosen)
+            inputs = [entry for entry in inputs if entry[0] in chosen]
+    emit({"trial": spec["id"], "load": {"kind": "ok"}, "given": len(given), "total": len(inputs), **({"code": code} if code else {})})
+    share = FLIGHT_SECONDS * job.get("parallel", 4) / max(len(job["trials"]), job.get("parallel", 4))
+    stop = time.monotonic() + share
+    for index, origin, item in inputs:
+        if time.monotonic() > stop:
+            emit({"trial": spec["id"], "cut": index})
+            break
+        plain = source(item, namespace)
+        text = plain if plain is not None and len(plain) <= MAX_TEXT else safe_repr(item)
+        started = time.monotonic()
+        answer = forked(lambda: attempt(run, item, places), spec.get("seconds", INPUT_SECONDS))
+        outcome, reached = answer if isinstance(answer, list) else (answer, [])
+        emit({"trial": spec["id"], "input": index, "origin": origin, "x": text, "plain": plain is not None, "outcome": outcome, "places": reached, "ms": round((time.monotonic() - started) * 1000)})
+
+
+def main():
+    with open("/job/job.json", encoding="utf-8") as handle:
+        job = json.load(handle)
+    sys.path[:0] = ["/repo", "/repo/src", "/repo/lib"]
+    sys.setrecursionlimit(3000)
+    mark = os.environ.pop("TWO_RAVENS_MARK")
+    out = os.dup(1)
+
+    def emit(entry):
+        # One write per line, so lines of trials that run at the same time don't mix.
+        os.write(out, (mark + json.dumps(entry) + "\n").encode())
+
+    waiting, running = list(job["trials"]), {}
+    while waiting or running:
+        while waiting and len(running) < job.get("parallel", 4):
+            spec = waiting.pop(0)
+            pid = os.fork()
+            if pid == 0:
+                try:
+                    trial(job, spec, emit)
+                except BaseException as error:
+                    emit({"trial": spec["id"], "load": {"kind": "load-error", "type": type(error).__name__, "text": clean(str(error))}})
+                finally:
+                    os._exit(0)
+            running[pid] = spec
+        pid, _ = os.wait()
+        running.pop(pid, None)
+    emit({"done": True})
+
+
+main()
