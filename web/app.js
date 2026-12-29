@@ -6,14 +6,15 @@ const TRACKS = [
   ["huginn-values", "odd values", "None, empty, other types"], ["huginn-removed", "removed lines", "who needed the old code?"],
   ["huginn-sizes", "sizes and limits", "nothing, one, thousands"], ["huginn-state", "state and copies", "used twice, copied, changed"],
   ["huginn-mixes", "combinations", "options that meet"], ["huginn-texts", "text in pieces", "quotes, case, comments"],
-  ["muninn-promises", "the promises", "does it do what it says?"], ["huginn-closer", "a closer look", "what nobody reached yet"],
+  ["huginn-closer", "a closer look", "what nobody reached yet"], ["muninn-promises", "the promises", "does it do what it says?"],
 ];
-const PREFIX = { "odd values": 0, "removed lines": 1, "sizes and limits": 2, "state and copies": 3, combinations: 4, "text in pieces": 5, "closer look": 7 };
-const trackOf = (name) => (/^promise \d+:/.test(name) ? 6 : PREFIX[name.split(":")[0]] ?? 7);
+const [CLOSER, PROMISES] = [6, 7];
+const PREFIX = { "odd values": 0, "removed lines": 1, "sizes and limits": 2, "state and copies": 3, combinations: 4, "text in pieces": 5, "closer look": CLOSER };
+const trackOf = (name = "") => (/^promise \d+:/.test(name) ? PROMISES : PREFIX[name.split(":")[0]] ?? CLOSER);
 const EFFECT = { b: "breaks", h: "hangs", l: "loses something", v: "different result", a: "has something more", o: "different order", s: "different form", e: "different side effect", t: "different error", w: "works now", r: "different rounding", m: "different wording" };
 const LOUD = new Set(["b", "h", "l", "v", "a", "o", "e", "t", "w", "s"]);
 const STEPS = {
-  context: "code read", "huginn-values": "odd values", "huginn-removed": "removed lines", "huginn-sizes": "sizes", "huginn-state": "state", "huginn-mixes": "combinations", "huginn-texts": "text",
+  environment: "made to run", context: "code read", "huginn-values": "odd values", "huginn-removed": "removed lines", "huginn-sizes": "sizes", "huginn-state": "state", "huginn-mixes": "combinations", "huginn-texts": "text",
   "muninn-promises": "promises", flight: "first flight", "huginn-closer": "closer look", "second-flight": "second flight", settle: "confirmed", "muninn-fit": "three votes", evidence: "scripts", "muninn-judge": "judged", report: "report", comment: "decided",
 };
 
@@ -42,9 +43,9 @@ function happen(event, live) {
       if (event.resumed && live) say(`Going on where it stopped: ${count(event.kept.length, "finished step")} read back from disk.`);
       break;
     case "say": if (live) say(event.text); break;
-    case "context": if (!state.report && state.trials.size === 0) say("Seven agents are writing trials, each with its own way to break the change."); state.birds = state.birds.map((bird, i) => (i < 7 && bird === "perch" ? "away" : bird)); break;
+    case "context": if (!state.report && state.trials.size === 0) say("Seven agents are writing trials, each with its own way to break the change."); state.birds = state.birds.map((bird, i) => (i !== CLOSER && bird === "perch" ? "away" : bird)); break;
     case "bird": { const track = TRACKS.findIndex(([id]) => id === event.bird); if (state.birds[track] !== "home") state.birds[track] = "back"; break; }
-    case "promises": state.birds[6] = state.birds[6] === "home" ? "home" : "back"; state.claims = event.claims; promises(); break;
+    case "promises": state.birds[PROMISES] = state.birds[PROMISES] === "home" ? "home" : "back"; state.claims = event.claims; promises(); break;
     case "trials":
       for (const { id, name, code } of event.trials) state.trials.set(id, { track: trackOf(name), name, code, marks: "", reports: [] });
       for (const { track } of state.trials.values()) if (event.trials.some(({ name }) => trackOf(name) === track)) state.birds[track] = "flying";
@@ -57,8 +58,8 @@ function happen(event, live) {
         const known = state.trials.get(trial);
         state.trials.set(trial, { track: known?.track ?? trackOf(name), name: name ?? known.name, code: code ?? known.code, marks: marks ?? known.marks, reports: differences, problem });
       }
-      state.birds = state.birds.map((bird, i) => (bird === "flying" || bird === "back" || (event.round === 2 && i === 7) ? "home" : bird));
-      if (event.round === 1) { state.birds[7] = "away"; if (!state.report) say("One bird goes back for the code that no input has reached yet."); }
+      state.birds = state.birds.map((bird, i) => (bird === "flying" || bird === "back" || (event.round === 2 && i === CLOSER) ? "home" : bird));
+      if (event.round === 1) { state.birds[CLOSER] = "away"; if (!state.report) say("One raven goes back for the code that no input has reached yet."); }
       break;
     case "confirmed": if (!state.report) say(`${event.confirmed} of ${count(event.of, "difference")} came back every time. Making the examples as small as possible.`); break;
     case "settled": if (!state.report) say("Comparing what was measured with what the pull request says."); break;
@@ -92,37 +93,44 @@ function plug() {
   document.body.classList.toggle("dead", Boolean(killed));
   $("plug").hidden = !state.pid || Boolean(state.report);
   $("again").hidden = !(killed && !state.pid) || Boolean(replaying);
-  $("process").textContent = state.report ? "" : state.pid ? `Process ${state.pid} is working` : killed ? (state.failed && !state.killed ? `Stopped: ${state.failed}` : `${state.lastPid ? `Process ${state.lastPid}` : "The process"} is gone. ${count(saved, "finished step")} safe on disk.`) : "";
-  if (killed && !state.failed) say("The plug is out.");
+  $("process").textContent = state.report ? "" : state.pid ? `Process ${state.pid} is working` : "";
+  if (killed) say(`${state.failed && !state.killed ? `Stopped. ${state.failed}` : `The plug is out. ${state.lastPid ? `Process ${state.lastPid}` : "The process"} is gone.`} ${count(saved, "finished step")} safe on disk.`);
+  $("session").textContent = state.start ? `${state.start.title}${state.pid ? ` · process ${state.pid}` : ""}` : "no review open";
+  $("keys").textContent = !$("plug").hidden ? "· p pull the plug" : !$("again").hidden ? "· r start it again" : "";
+  aloft();
 }
 
 // ---------- the snow ----------
 const canvas = $("field");
 const paint = canvas.getContext("2d");
 const birds = TRACKS.map(([, name, hint], i) => {
-  const button = el("button", { type: "button", onclick: () => look(i) }, name, el("small", { textContent: hint }));
-  const item = el("li", {}, button);
-  item.insertAdjacentHTML("beforeend", '<svg viewBox="0 0 200 130" aria-hidden="true"><path class="far" d="M104 58C100 40 108 18 132 3c-4 9-5 14-5 18l12-7c-7 9-10 14-11 19l11-4c-8 8-12 15-14 24-3 8-10 13-21 14z"/><path d="M4 88l30-13c20-11 42-16 65-17 14 0 25-4 37-8 11-3 21-1 28 4l24 5c-9 4-17 6-24 6-7 11-23 19-46 22-25 3-48 1-67-2l-19 9-5-5-12 6z"/><path class="near" d="M121 66C108 50 96 24 60 2c6 10 8 15 9 20L50 10c8 11 12 17 14 23L46 25c9 10 14 17 17 24l-15-4c11 10 19 17 25 23 11 9 30 11 48-2z"/></svg>');
+  const button = el("button", { type: "button", onclick: () => look(i) }, el("i", { className: "mark" }), name, el("small", { textContent: hint }));
+  const item = el("li", {}, button, el("i", { className: "raven" }));
   $("birds").append(item);
   return item;
 });
 const LINES = 4;
 const GAP = 11.5;
+const HEAD = 40; // room for the name of a raven above its tracks
+const GROUP = 14; // between the two boxes
 let layout = { row: 58, left: 200, cell: 9, width: 0, tracks: [] };
+const topOf = (track) => HEAD + track * layout.row + (track === PROMISES ? 10 + GROUP + HEAD : 0);
 
 function place() {
   const width = canvas.clientWidth;
   const small = width < 820;
-  const names = small ? 92 : 178;
+  const names = small ? 108 : 214;
   document.documentElement.style.setProperty("--names", `${names}px`);
-  const side = Math.max(width * 0.04, 16);
+  const side = 16;
   const row = small ? 50 : 58;
   const tracks = TRACKS.map((_, i) => [...state.trials].filter(([, trial]) => trial.track === i).map(([id, trial]) => ({ id, trial })));
   const longest = Math.max(1, ...tracks.map((list) => list.reduce((sum, { trial }) => sum + trial.marks.length, 0)));
   const left = side + names + 14;
   const cell = Math.min(12, (width - left - side - 64) / Math.ceil(longest / LINES));
-  layout = { row, left, cell, width, tracks, top: 26 };
-  const height = row * TRACKS.length + 26 + 16;
+  layout = { row, left, cell, width, tracks };
+  const height = topOf(PROMISES) + row + 10;
+  document.documentElement.style.setProperty("--huginn", `${topOf(CLOSER) + row + 10}px`);
+  document.documentElement.style.setProperty("--muninn", `${HEAD + row + 10}px`);
   const ratio = devicePixelRatio || 1;
   if (canvas.width !== Math.round(width * ratio) || canvas.height !== Math.round(height * ratio)) {
     canvas.width = Math.round(width * ratio);
@@ -133,25 +141,21 @@ function place() {
   paint.clearRect(0, 0, width, height);
 }
 
-/** A bird's footprint, walking to the right. */
+/** A bird's footprint in pixels, like the ravens: three toes to the front, one to the back. */
+const TOES = [[3, 0], [2, 1], [0, 2], [1, 2], [2, 2], [3, 2], [4, 2], [2, 3], [3, 4]];
 function foot(x, y, size) {
-  // Three long toes to the front and a short one at the back, as ravens have them.
-  paint.moveTo(x - size * 0.85, y);
-  paint.lineTo(x + size * 1.15, y);
-  paint.moveTo(x - size * 0.35, y);
-  paint.lineTo(x + size * 0.85, y - size * 0.8);
-  paint.moveTo(x - size * 0.35, y);
-  paint.lineTo(x + size * 0.85, y + size * 0.8);
+  for (const [dx, dy] of TOES) paint.rect(x + (dx - 2.5) * size, y + (dy - 2.5) * size, size, size);
 }
 
-const where = (track, n) => ({ x: layout.left + Math.floor(n / LINES) * layout.cell + (n % 2) * layout.cell * 0.3, y: layout.top + track * layout.row + layout.row / 2 + ((n % LINES) - (LINES - 1) / 2) * GAP });
+const where = (track, n) => ({ x: layout.left + Math.floor(n / LINES) * layout.cell + (n % 2) * layout.cell * 0.3, y: topOf(track) + layout.row / 2 + ((n % LINES) - (LINES - 1) / 2) * GAP });
 let quiet = false; // true while old events are read in: nothing to animate then
 
 function draw() {
   place();
-  const style = getComputedStyle(document.body);
-  const [ink, berry] = [style.getPropertyValue("color"), getComputedStyle($("plug")).getPropertyValue("border-top-color")];
-  const size = Math.min(4.6, layout.cell * 0.46 + 0.5);
+  const [ink, berry] = [getComputedStyle($("legend")).getPropertyValue("color"), getComputedStyle($("plug")).getPropertyValue("border-top-color")];
+  // Whole pixels of this screen, so that the edges stay sharp.
+  const ratio = devicePixelRatio || 1;
+  const size = Math.max(1, Math.floor(Math.min(2, layout.cell / 5.8) * ratio)) / ratio;
   let moving = false;
   layout.tracks.forEach((list, track) => {
     const marks = list.map(({ trial }) => trial.marks).join("");
@@ -162,29 +166,33 @@ function draw() {
     const upto = state.shown[track];
     paint.beginPath();
     for (let n = 0; n < upto; n++) if (!LOUD.has(marks[n])) { const { x, y } = where(track, n); foot(x, y, size); }
-    paint.strokeStyle = ink;
-    paint.globalAlpha = 0.55;
-    paint.lineWidth = Math.min(1.4, layout.cell * 0.18);
-    paint.stroke();
+    paint.fillStyle = ink;
+    paint.globalAlpha = 0.5;
+    paint.fill();
     paint.beginPath();
-    for (let n = 0; n < upto; n++) if (LOUD.has(marks[n])) { const { x, y } = where(track, n); foot(x, y, size * 1.25); }
-    paint.strokeStyle = berry;
+    for (let n = 0; n < upto; n++) if (LOUD.has(marks[n])) { const { x, y } = where(track, n); foot(x, y, size); }
+    paint.fillStyle = berry;
     paint.globalAlpha = 1;
-    paint.lineWidth = Math.min(2.8, layout.cell * 0.36);
-    paint.stroke();
+    paint.fill();
     const item = birds[track];
-    item.style.top = `${layout.top + track * layout.row}px`;
+    item.style.top = `${topOf(track)}px`;
     item.style.height = `${layout.row}px`;
     const bird = state.birds[track];
     const there = state.shown[track] >= goal;
-    item.className = bird === "home" && there ? "home" : bird === "perch" ? "perch" : "away";
-    item.lastChild.style.transform = `translateX(${Math.round(where(track, upto).x + 4)}px)`;
-    item.lastChild.style.opacity = bird === "perch" ? 0.18 : "";
+    item.className = bird === "home" && there ? `home${[...marks].some((mark) => LOUD.has(mark)) ? " found" : ""}` : bird === "perch" ? "perch" : "away";
+    item.lastChild.style.transform = `translateX(${Math.round(where(track, upto).x - (upto === 0 ? 8 : 0))}px)`;
+    item.lastChild.style.opacity = bird === "perch" && state.start ? 0.35 : "";
   });
   if (moving) requestAnimationFrame(draw);
   else drawing = false;
+  aloft();
 }
 let drawing = false;
+function aloft() {
+  const flying = birds.filter((item) => item.className === "away").length;
+  const dead = document.body.classList.contains("dead");
+  $("aloft").textContent = dead ? "no raven aloft" : `${flying} ${flying === 1 ? "raven" : "ravens"} aloft`;
+}
 const redraw = () => { if (!drawing) { drawing = true; requestAnimationFrame(draw); } };
 new ResizeObserver(redraw).observe(canvas);
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", redraw);
@@ -192,9 +200,9 @@ matchMedia("(prefers-color-scheme: dark)").addEventListener("change", redraw);
 function under(event) {
   const box = canvas.getBoundingClientRect();
   const [x, y] = [event.clientX - box.left, event.clientY - box.top];
-  const track = Math.floor((y - layout.top) / layout.row);
+  const track = TRACKS.findIndex((_, i) => y >= topOf(i) && y < topOf(i) + layout.row);
   if (!layout.tracks[track] || x < layout.left - 6) return undefined;
-  const line = Math.max(0, Math.min(LINES - 1, Math.round((y - layout.top - track * layout.row - layout.row / 2) / GAP + (LINES - 1) / 2)));
+  const line = Math.max(0, Math.min(LINES - 1, Math.round((y - topOf(track) - layout.row / 2) / GAP + (LINES - 1) / 2)));
   let n = Math.round((x - layout.left) / layout.cell) * LINES + line;
   if (n < 0 || n >= state.shown[track]) return undefined;
   for (const { trial } of layout.tracks[track]) {
@@ -278,7 +286,7 @@ function choices() {
   const all = [...state.choices.values()];
   const comments = all.filter(({ value }) => value === "comment").length;
   const open = state.report.surprises.length - all.length;
-  $("choice").textContent = open > 0 ? "You decide about each one. Nothing is posted without you." : comments > 0 ? `One comment about ${count(comments, "finding")} is ready.` : "Nothing to post. What you marked as intended will be remembered.";
+  $("choice").textContent = open > 0 ? "You decide about each finding. Nothing is posted without you." : comments > 0 ? `Post a comment about ${count(comments, "finding")} on ${state.start.title}?` : "Nothing to post. What you marked as intended will be remembered.";
   $("post").hidden = comments === 0 || !state.start?.pull;
   $("post").disabled = $("keep").disabled = open > 0;
   $("keep").textContent = comments > 0 ? "Save without posting" : "Done";
@@ -290,7 +298,7 @@ function decided() {
   for (const box of document.querySelectorAll(".options, .reason")) box.hidden = true;
   $("decided").hidden = false;
   $("decided").replaceChildren(...[
-    el("p", { className: "nothing" }, link ? "Posted: " : body ? "The comment is saved. This is what it says:" : "Nothing was posted.", link ? el("a", { href: link, textContent: link }) : null),
+    el("p", {}, link ? "Posted: " : body ? "The comment is saved. This is what it says:" : "Nothing was posted.", link ? el("a", { href: link, textContent: link }) : null),
     remembered > 0 ? el("p", { textContent: `${count(remembered, "decision")} remembered for this project.` }) : null,
     body && !link ? el("pre", { textContent: body }) : null,
   ].filter(Boolean));
@@ -301,9 +309,11 @@ let source;
 let replaying;
 function begin(start) {
   state.start = start;
+  $("hello").hidden = true;
+  $("top").hidden = false;
   $("subject").replaceChildren(...(start.pull ? [el("a", { href: start.pull, textContent: start.title })] : [el("b", { textContent: start.title })]), `${start.author ? ` by ${start.author}` : ""}: ${start.description.split("\n")[0].slice(0, 160)}`);
   $("headline").textContent = "Does this pull request do what it says, and nothing else?";
-  $("found").hidden = true;
+  $("found").hidden = $("decide").hidden = true;
   $("decided").hidden = true;
 }
 
@@ -375,6 +385,11 @@ $("ask").addEventListener("submit", async (event) => {
   }
 });
 const id = () => state.start?.id;
+addEventListener("keydown", (event) => {
+  if (event.ctrlKey || event.metaKey || event.altKey || /^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement?.tagName) || $("look").open) return;
+  if (event.key === "p" && !$("plug").hidden) $("plug").click();
+  if (event.key === "r" && !$("again").hidden) $("again").click();
+});
 $("plug").addEventListener("click", async () => { try { await ask(`api/reviews/${id()}/kill`); state.killed = true; } catch (error) { say(error.message); } });
 $("again").addEventListener("click", async () => { state.killed = false; $("again").hidden = true; try { await ask(`api/reviews/${id()}/resume`); } catch (error) { say(error.message); } });
 $("decide").addEventListener("submit", async (event) => {

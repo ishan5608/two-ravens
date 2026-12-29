@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Comparison } from "./comparison.ts";
 import { docker } from "./environment.ts";
-import { IMAGE, isolation } from "./sandbox.ts";
+import { isolation } from "./sandbox.ts";
 
 const READER = fileURLToPath(new URL("../sandbox/context.py", import.meta.url));
 
@@ -44,9 +44,9 @@ export async function readContext(comparison: Comparison): Promise<Context> {
   const folder = mkdtempSync(join(tmpdir(), "two-ravens-context-"));
   try {
     chmodSync(folder, 0o755);
-    writeFileSync(join(folder, "job.json"), JSON.stringify({ places: comparison.places }));
+    writeFileSync(join(folder, "job.json"), JSON.stringify({ places: comparison.places, roots: comparison.roots }));
     const mount = (from: string, to: string) => ["--mount", `type=bind,src=${from},dst=${to},readonly`];
-    return JSON.parse(await docker(["run", "--rm", ...isolation, ...mount(comparison.dirs.old, "/old"), ...mount(comparison.dirs.new, "/new"), ...mount(folder, "/job"), ...mount(READER, "/read.py"), IMAGE, "python", "-I", "/read.py"], 90_000)) as Context;
+    return JSON.parse(await docker(["run", "--rm", ...isolation, ...mount(comparison.dirs.old, "/old"), ...mount(comparison.dirs.new, "/new"), ...mount(folder, "/job"), ...mount(READER, "/read.py"), comparison.image, "python", "-I", "/read.py"], 90_000)) as Context;
   } finally {
     rmSync(folder, { recursive: true, force: true });
   }

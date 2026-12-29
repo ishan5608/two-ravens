@@ -1,97 +1,116 @@
 # Two Ravens
 
-*One flies over the old code, one over the new. Each reports only what it saw.*
+*Does this pull request do what it says, and nothing else?*
 
-A pull request reviewer for Python that only reports behaviour changes it has proved by running code.
+Coding agents write confident descriptions: "Refactor. No behaviour change." Two Ravens checks whether that's true, by
+running the old and the new code on hundreds of inputs and comparing what comes out.
 
-Give it a link to a GitHub pull request. Stop it whenever you like: it carries on where it was.
+- **Muninn** reads the description, lists what it promises, and checks each promise.
+- **Huginn** looks for what the description doesn't mention.
 
-## How it works
-
-1. The agent reads the diff and the code around it, and looks for ways a caller could notice the change.
-2. For each suspicion it writes a probe: a small Python file whose `probe()` returns what it observed.
-3. The probe runs three times on the old code and three times on the new, each in a fresh container with no network, no
-   secrets and no write access to the code.
-4. Only a difference that is stable on both sides counts as a change. The agent never says what the result should be.
-5. A separate run traces which changed lines each probe ran. The report lists what no probe reached.
-6. The agent reports. A finding without a proven change is refused, and a proven change it leaves out is added by code.
-7. Future AGI's groundedness eval compares each finding's title with its evidence. A title the evidence doesn't support goes
-   back to the agent once, and is replaced by neutral words if it's still wrong.
-8. The maintainer decides: comment, intended, or skip. Only approved findings are posted, after a "yes". What was intended is
-   remembered (Omega's memory store) and shown to the agent in the project's next review. It never hides a finding.
-
-## Stop it halfway
-
-Every model reply, probe result and title check is on disk before the review goes on. `npm run resume` runs the same Omega agent
-again, but answers it from the saved steps first. That rebuilds its whole state, and only unfinished work runs again.
-
-- `tests/resume.test.ts` cuts a review after every step, and in the middle of a write: same report, nothing saved is repeated.
-- `tests/kill.test.ts` kills a real process with `kill -9` at six points, some while a probe runs in Docker. No API key needed.
+Give it a link to a Python pull request on GitHub. Pull the plug whenever you like: it carries on where it was.
 
 ## Run it
 
-Needs Node 22.18+, git, Docker, and a Gemini API key for reviews (`scripts/set-key.sh` checks and saves it).
+Needs Node 22.18+, git, Docker, and a free Gemini API key.
 
 ```bash
+git clone https://github.com/ishan5608/two-ravens && cd two-ravens
 npm install
-docker pull python:3.11-slim
-npm test
+scripts/set-key.sh        # asks for the Gemini key, tests it and saves it in .env
+npm start                 # the screen, at http://localhost:4177
+```
+
+Or in a terminal:
+
+```bash
 npm run review -- https://github.com/psf/requests/pull/7671
 npm run review -- <repo> <base> <head> [description.md]     # a local repository
-npm run resume                                              # the newest unfinished review
-npm run decide                                              # approve, skip or mark as intended
+npm run resume                                              # goes on with a review that was stopped
+npm run decide                                              # comment, intended or skip, for each surprise
 npm run memory -- psf/requests                              # what it remembers; add "forget 1" to remove one
-npm run prove -- <repo> <base> <head> <probe.py>
 ```
 
-Optional, in `.env`: `FI_API_KEY` and `FI_SECRET_KEY` turn on Future AGI tracing and the title check (set
-`OMEGA_FI_CAPTURE_CONTENT=true` to see prompts and results in the trace). Without them, titles aren't checked. `GITHUB_TOKEN` is
-needed for private repositories and for posting.
+Optional, in `.env`: `FI_API_KEY` and `FI_SECRET_KEY` turn on Future AGI tracing and the title check. `GITHUB_TOKEN` is
+needed for private repositories and for posting comments.
 
-The blind test runs the agent on real pull requests without telling it where to look. [How the test set was built](testset/README.md).
+## How it works
 
-```bash
-npm run blind                                   # the development cases; downloads the projects on the first run
-npm run blind -- toolz-1aa72d --repeats 3       # one case, three times
-npm run blind -- --split held-out               # only for the final score
-```
+1. **Make it run.** Both versions are copied out of git. The project's needs are read without running its setup, installed
+   from ready-made wheels, and the changed modules are imported. If something is missing, it's looked for and installed.
+2. **Seven agents write trials.** A trial is a small Python file with a list of inputs and one use of the library. Six
+   Huginn agents each have one way to break a change: odd values, removed lines, sizes, state, combinations, text. Muninn
+   lists the promises, word for word, and writes trials for them.
+3. **The flight.** Every trial runs on both versions. The runner adds hundreds of inputs of its own by changing one thing
+   at a time: `None`, empty, another type, repeated, 40 times longer, words from the diff.
+4. **A closer look.** One more agent sees the results and writes trials for changed lines that no input has reached.
+5. **Settle.** Differences run twice more in new containers. What doesn't come back exactly is dropped. Then each input is
+   made as small as possible.
+6. **Three votes.** Which promise speaks of which changed input? What no promise speaks of is a surprise.
+7. **The maintainer decides**: comment, intended or skip. Nothing is posted without a yes. What was intended is remembered
+   and shown to the agents at the project's next review.
 
-`npm run cases` checks the runner alone, with hand-written probes. It needs `TWO_RAVENS_TARGET`, a clone of
-`ishan5608/boltons-nightcrew`.
+It's one [Omega](https://github.com/future-agi) workflow. Agents propose, code decides.
 
-## Results so far
+## Why it can't bluff
 
-Blind test on Dec 23, 2026 with `gemini-3.5-flash-lite`: real merged pull requests, three reviews each, no hints.
+| The model could | What stops it |
+| --- | --- |
+| claim a change that isn't there | Results come only from running the code, twice more to be sure |
+| invent a promise | A quote that isn't in the description, word for word, is thrown out |
+| invent an example | The script under each finding is made by code, and ran on both versions before it's shown |
+| hide something it found | An error, a hang or lost data is always listed, whatever the model thinks of it |
+| write a title that says too much | Code checks every name and value in it, Future AGI's groundedness eval checks the rest. If it fails, code writes the title |
+| sound sure about code it never ran | The report lists changed lines that no input reached |
 
-| Pull requests | Right | What happened |
-| --- | --- | --- |
-| 2 with a known regression | 5 of 6 | All 6 proved the regression. One called it announced, because the title says "rename" |
-| 2 clean | 6 of 6 | No false alarm, and the changed code was run |
-| 1 clean, in a private class | 0 of 3 | No false alarm, but no probe reached the change. The report says so |
+## Stop it halfway
 
-After that run the "announced" question was reworded, and PR #97 came out right 3 of 3. **These five pull requests were used to
-improve the agent, so this isn't a fair score.** That needs pull requests it has never seen.
+Every step is on disk before the next one starts, next to Omega's own checkpoint. The "Pull the plug" button sends a real
+SIGKILL to the review's process. "Start it again" starts a new one, which reads the finished steps back and only does the rest.
+
+`tests/review.test.ts` kills a real process at many different points and compares the report with one that was never
+stopped. It doesn't need an API key.
+
+## The sandbox
+
+The code under review comes from a stranger. It runs in containers without network, secrets or a writable disk, as an
+unprivileged user. Installing uses wheels only, so no code of a package runs while there's a network. The local web server
+answers only to pages it served itself.
+
+## Results
+
+The rebuilt agent hasn't been scored on the blind test yet. Its first version, before the rebuild, was right on 12 of the 24
+development cases: 6 of 6 clean ones, 2 of 3 announced ones and 4 of 15 with a known regression.
 
 ## Limits
 
-- A change can be intended. The runner proves that behaviour changed, not that the change is wrong.
-- Code that only private names can reach is reported as not checked.
-- The title of a finding and "is it announced?" are the model's judgement. The results under them are not.
-- "No change found" covers only what was probed.
-- The code under test shares a process with the harness, so code written to cheat could fake a result.
-- Declared dependencies are installed only from ready-made wheels. Projects that must be compiled, or that name their dependencies
-  only in `setup.py`, may not work, and the report says so.
-- A resumed review needs the same version of Two Ravens that started it.
-- "Covered by an earlier decision" is the model's judgement, so those findings are still shown, at the end.
+- Python only, and only what can run without a network, a database or a compiler.
+- It proves that behaviour changed, not that the change is wrong.
+- "Nothing else found" covers what was tried. It can't prove that nothing else changed.
+- Which promise covers a change is the model's judgement, by majority of three votes. The results under it are not.
+- The code under test shares a process with the runner, so code written to cheat could fake a result.
+
+## Tests
+
+```bash
+npm test          # needs Docker, no API key
+npm run blind     # real pull requests with a known answer, without telling the agents. Needs an API key
+```
+
+[How the blind test set was built](testset/README.md)
 
 ## What was built when
 
-Everything here was started on Dec 23, 2026. Five of the test pull requests come from Night Crew, our own project for another
-hackathon (Dec 17-23, 2026).
+Everything here was started on December 23, 2026, during the event. Five of the test pull requests come from Night Crew, our
+project for another hackathon (December 17 to 23, 2026).
 
-## Similar tools
+## Others who work on this
 
-- [twinrun](https://github.com/lakshanmuruganandam/twinrun) also runs old and new Python code on the same inputs. It
-  generates the inputs without a model, and skips instance methods because they need an object. Two Ravens uses an agent to
-  set up such objects.
-- [CounterProof](https://github.com/hippoley/CounterProof) checks claims about a pull request by replaying evidence.
+- Meta's [just-in-time catching tests](https://arxiv.org/abs/2601.22832), [Testora](https://arxiv.org/abs/2503.18597) and
+  [DiffTestGen](https://arxiv.org/abs/2607.16024) also run old and new code to find regressions. Two Ravens borrows the idea
+  and adds the description: it checks the promises one by one and shows what they leave out.
+- [twinrun](https://github.com/lakshanmuruganandam/twinrun) compares two versions of Python functions on generated inputs,
+  without a model. [CounterProof](https://github.com/hippoley/CounterProof) checks claims about a pull request by replaying evidence.
+
+Font: JetBrains Mono, under the [SIL Open Font License](web/fonts/OFL.txt). The pixel ravens are our own, from
+[ishan5608's profile](https://github.com/ishan5608).

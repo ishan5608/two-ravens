@@ -53,10 +53,12 @@ def public(name):
     return not any(part.startswith("_") and not (part.startswith("__") and part.endswith("__")) for part in name.split("."))
 
 
+ROOTS = sorted((root for root in job.get("roots", ["", "src", "lib"]) if not root.startswith(".")), key=len, reverse=True)
+
+
 def module_of(path):
-    parts = path.split("/")
-    if parts[0] in ("src", "lib") and len(parts) > 1:
-        parts = parts[1:]
+    root = next((root for root in ROOTS if root and path.startswith(root + "/")), "")
+    parts = path[len(root):].strip("/").split("/")
     parts[-1] = parts[-1][:-3]
     return ".".join(part for part in parts if part != "__init__")
 
@@ -69,7 +71,9 @@ files = []
 for folder, folders, names in os.walk("/new"):
     folders[:] = [name for name in folders if not name.startswith(".") and name not in ("node_modules", "venv")]
     files += [os.path.relpath(os.path.join(folder, name), "/new") for name in names if name.endswith(".py")]
-files = sorted(files)[:3000]
+# In a repository with many projects, the changed one comes first.
+near = {place["path"].split("/")[0] for place in job["places"]} | {root for root in ROOTS if root}
+files = sorted(files, key=lambda path: (not any(path.startswith(folder + "/") for folder in near), path))[:3000]
 
 changed, words, numbers = collections.OrderedDict(), set(), set()
 outside = []  # changed places that run at import, such as import lines and constants
@@ -110,7 +114,7 @@ for path in files:
 
 exports, api = {}, []
 for path, (text, tree) in trees.items():
-    if path.endswith("__init__.py") and tree and path.count("/") <= 2:
+    if path.endswith("__init__.py") and tree and module_of(path).count(".") <= 1:
         for node in ast.walk(tree):
             if isinstance(node, ast.ImportFrom):
                 for alias in node.names:
@@ -207,6 +211,6 @@ for _, path, source in sorted(tests, key=lambda item: -item[0]):
     picked.append({"path": path, "code": source})
     used += len(source)
 
-near = {n + d for n in numbers for d in (-1, 0, 1) if n < 10 ** 6}
+around = {n + d for n in numbers for d in (-1, 0, 1) if n < 10 ** 6}
 packages = sorted({module_of(path).split(".")[0] for path in trees if module_of(path)})
-print(json.dumps({"packages": packages, "offered": sorted(name for name in exports if public(name)), "outside": outside, "changed": out, "tests": picked, "imports": imports, "usage": usage, "api": api[:40], "words": sorted(words)[:60], "numbers": sorted(near)[:30]}))
+print(json.dumps({"packages": packages, "offered": sorted(name for name in exports if public(name)), "outside": outside, "changed": out, "tests": picked, "imports": imports, "usage": usage, "api": api[:40], "words": sorted(words)[:60], "numbers": sorted(around)[:30]}))

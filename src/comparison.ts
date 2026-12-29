@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative, sep } from "node:path";
-import { prepareEnvironment, type Environment } from "./environment.ts";
+import { prepareEnvironment, restoreEnvironment, type Environment } from "./environment.ts";
 import { IMAGE } from "./sandbox.ts";
 
 export type Side = "old" | "new";
@@ -82,17 +82,24 @@ export class Comparison {
     }
   }
 
-  /** Installs what the project needs. Without this, probes see Python's standard library only. */
-  async prepare(say?: (line: string) => void): Promise<void> {
-    this.#environment = await prepareEnvironment(this.dirs.new, say);
+  /** Finds out what the project needs to run, and installs it. Without this, trials see Python's standard library only. */
+  async prepare(say?: (line: string) => void): Promise<Environment> {
+    return (this.#environment = await prepareEnvironment(this.dirs, [...new Set(this.places.map(({ path }) => path))], say));
+  }
+
+  /** The same, with what an earlier process of this review found out. */
+  async restore(environment: Environment, say?: (line: string) => void): Promise<void> {
+    await restoreEnvironment(this.dirs, environment, say);
+    this.#environment = environment;
   }
 
   get image(): string {
     return this.#environment?.image ?? IMAGE;
   }
 
-  get note(): string | undefined {
-    return this.#environment?.note;
+  /** Folders of the repository that imports start from. */
+  get roots(): string[] {
+    return this.#environment?.roots ?? ["", "src", "lib"];
   }
 
   close(): void {

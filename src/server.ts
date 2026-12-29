@@ -14,7 +14,7 @@ import { ReviewFolder } from "./steps.ts";
 const WEB = fileURLToPath(new URL("../web/", import.meta.url));
 const CLI = fileURLToPath(new URL("./cli.ts", import.meta.url));
 const PORT = Number(process.env.PORT ?? 4177);
-const TYPES: Record<string, string> = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".woff2": "font/woff2", ".json": "application/json; charset=utf-8" };
+const TYPES: Record<string, string> = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png", ".woff2": "font/woff2", ".json": "application/json; charset=utf-8" };
 
 /** Starts the work on a review in a new process. It keeps running when this server stops. */
 function startWorker(folder: ReviewFolder, answer?: MaintainerAnswer): void {

@@ -524,7 +524,7 @@ def trial(job, spec, emit):
 def main():
     with open("/job/job.json", encoding="utf-8") as handle:
         job = json.load(handle)
-    sys.path[:0] = ["/repo", "/repo/src", "/repo/lib"]
+    sys.path[:0] = [os.path.normpath(os.path.join("/repo", root)) for root in job.get("roots", ["", "src", "lib"])]
     sys.setrecursionlimit(3000)
     mark = os.environ.pop("TWO_RAVENS_MARK")
     out = os.dup(1)

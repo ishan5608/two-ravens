@@ -8,7 +8,7 @@ import {
 import { ANGLES } from "./angles.ts";
 import { Comparison } from "./comparison.ts";
 import { describeContext, readContext, type Context } from "./context.ts";
-import { docker } from "./environment.ts";
+import { docker, type Environment } from "./environment.ts";
 import { LETTERS, describeOutcome, describeRound, describeUnreached, insideJob, readTrials, reduce, usesInnerParts, type TrialReport } from "./flock.ts";
 import { countVotes, describeClaims, describeInputs, fitSchema, judgeSchema, namesOnly, readPromises, type Judged, type Promises } from "./muninn.ts";
 import { Ravens, type TraceParent } from "./ravens.ts";
@@ -63,13 +63,18 @@ export async function runReview(folder: ReviewFolder, options: ReviewOptions): P
     if (comparison.places.length === 0) throw new Error("This change has no Python code outside tests and documentation.");
     if (comparison.diff.length > 90_000) throw new Error(`This change is too large to review (${comparison.diff.length.toLocaleString("en")} characters, at most 90,000).`);
     folder.emit("say", { text: "Preparing both versions" });
-    await comparison.prepare((text) => folder.emit("say", { text }));
+    const say = (text: string) => folder.emit("say", { text });
+    const environment = await folder.once<Environment>("environment", () => comparison.prepare(say));
+    await comparison.restore(environment, say);
+    // Better to say so now than to let the agents write trials that can't run.
+    const loaded = [...new Set(Object.values(environment.modules))];
+    if (loaded.length === 0 || loaded.every((name) => environment.broken[name])) throw new Error(`The changed code can't be loaded here, so it can't be tested. ${loaded.length === 0 ? "It isn't in a place that Python can import from." : `${loaded[0]}: ${environment.broken[loaded[0]]}`}${environment.note ? ` ${environment.note}` : ""}`);
     const context = await folder.once<Context>("context", () => readContext(comparison));
     folder.emit("context", { changed: context.changed.map(({ module, name, public: open }) => ({ name: `${module}.${name}`, public: open })), places: comparison.places, diff: cut(comparison.diff, 40_000), tests: context.tests.length });
-    const swarm = new Swarm({ label, dirs: comparison.dirs, image: comparison.image, places: comparison.places, words: context.words, numbers: context.numbers });
+    const swarm = new Swarm({ label, dirs: comparison.dirs, image: comparison.image, roots: comparison.roots, places: comparison.places, words: context.words, numbers: context.numbers });
     const pullText = `<pull_request_text>\n${start.description}\n</pull_request_text>`;
     const diffText = `<diff>\n${comparison.diff}\n</diff>`;
-    const material = `${pullText}\n\n${diffText}\n\n${describeContext(context)}`;
+    const material = `${pullText}\n\n${diffText}\n\n${describeContext(context)}${describeBroken(environment)}`;
 
     const have = <T>(step: string): T => {
       const saved = folder.saved<{ value: T }>(step);
@@ -264,14 +269,13 @@ export async function runReview(folder: ReviewFolder, options: ReviewOptions): P
         const inputs = reports.reduce((sum, { marks }) => sum + marks.length, 0);
         const settled = have<Difference[]>("settle");
         const skipped = Math.max(0, kindsOf(reports.flatMap((one) => one.differences)).size - pickedKinds(reports));
-        const lost = reports.filter(({ problem }) => /ModuleNotFoundError|No module named/.test(problem ?? "")).length;
         return {
           title: start.title, ...(start.pull ? { pull: start.pull } : {}), baseSha: start.baseSha, headSha: start.headSha,
           ...headlineOf(promises, surprises, inputs, unreached.length + skipped), promises, surprises,
           minor: sorted.minor.map(({ id, plain, evidence }) => ({ id, title: plain, x: evidence.x })),
           skipped,
           counts: { inputs, changed: reports.reduce((sum, { marks }) => sum + [...marks].filter((mark) => mark !== "." && mark !== LETTERS.message && mark !== LETTERS.rounding).length, 0), trials: trials.length, differences: reports.reduce((sum, one) => sum + one.differences.length, 0), confirmed: settled.length },
-          unreached, ...(comparison.note && lost > trials.length * 0.2 ? { note: comparison.note } : {}), models: { ...(provider.answered ?? {}) },
+          unreached, ...(Object.keys(environment.broken).length > 0 ? { note: `Part of the change can't be loaded here. ${Object.entries(environment.broken).slice(0, 3).map(([name, why]) => `${name}: ${why}`).join(" ")}${environment.note ? ` ${environment.note}` : ""}` } : {}), models: { ...(provider.answered ?? {}) },
         };
       });
       writeWhole(join(folder.path, "report.md"), markdown(result));
@@ -342,6 +346,9 @@ function failureOf(output: unknown): string {
   const error = (output as { error?: unknown } | undefined)?.error;
   return typeof error === "string" ? error : ((error as { message?: string } | undefined)?.message ?? "The review stopped");
 }
+
+/** Tells the agents what they can't use. */
+const describeBroken = ({ broken }: Environment) => (Object.keys(broken).length === 0 ? "" : `\n\n# Can't be imported here, so don't use it\n${Object.entries(broken).map(([name, why]) => `${name}: ${why}`).join("\n")}`);
 
 /** How many kinds of difference got a place among the ones that were looked at. */
 const pickedKinds = (reports: TrialReport[]) => kindsOf(pick(reports.flatMap((one) => one.differences))).size;

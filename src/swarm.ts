@@ -158,7 +158,7 @@ export function kindsOf(differences: Difference[]): Map<string, Difference[]> {
 
 interface Spec { id: number; code: string; /** Makes a short script for this input instead of running the inputs. */ script?: string; /** Time for one input. */ seconds?: number; only?: number[]; shrink?: number[] }
 
-export interface SwarmSettings { /** Marks the containers, so that a resumed review can clear what the killed one left running. */ label?: string; dirs: Record<Side, string>; image: string; places: Place[]; words?: string[]; numbers?: number[] }
+export interface SwarmSettings { /** Marks the containers, so that a resumed review can clear what the killed one left running. */ label?: string; dirs: Record<Side, string>; image: string; /** Folders that imports start from. */ roots?: string[]; places: Place[]; words?: string[]; numbers?: number[] }
 
 /** Runs trials on both versions. Each version has its own container, without network, secrets or a writable disk. */
 export class Swarm {
@@ -265,14 +265,14 @@ export class Swarm {
   }
 
   async #side(side: Side, specs: Spec[], vary: number, seed: number, found: Map<number, Loaded>, onInput: (trial: number, index: number) => void): Promise<void> {
-    const { dirs, image, places, words = [], numbers = [] } = this.#settings;
+    const { dirs, image, places, roots, words = [], numbers = [] } = this.#settings;
     const folder = mkdtempSync(join(tmpdir(), "two-ravens-job-"));
     const mark = `two-ravens:${randomBytes(12).toString("hex")}:`;
     let finished = false;
     try {
       chmodSync(folder, 0o755); // the container runs as another user
       const changed = places.flatMap((place, index) => (place[side][1] > 0 ? [[index, place.path, ...place[side]]] : []));
-      writeFileSync(join(folder, "job.json"), JSON.stringify({ trials: specs, places: changed, vary, words, numbers, parallel: CPUS }));
+      writeFileSync(join(folder, "job.json"), JSON.stringify({ trials: specs, places: changed, ...(roots ? { roots } : {}), vary, words, numbers, parallel: CPUS }));
       await dockerLines([
         "run", "--rm", ...(this.#settings.label ? ["--label", this.#settings.label] : []), "--network", "none", "--read-only", "--tmpfs", "/tmp:size=64m", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
         "--user", "65534:65534", "--pids-limit", "256", "--memory", "1g", "--memory-swap", "1g", "--cpus", String(CPUS),
