@@ -1392,7 +1392,8 @@ document.addEventListener("keydown", (event) => {
 drawRidges($("ridges"));
 $("sign").innerHTML = FRAMES.level.map((path, i) => `<path d="${path}" style="fill:var(--${COLOURS[i] ?? "red"})"/>`).join("");
 const [brand, tools] = [document.querySelector(".brand"), document.querySelector(".tools")];
-for (const one of [brand, tools, $("ask"), $("dock"), $("caption")]) glass(one);
+// Huginn's bubble changes its size with every mark, so it keeps the plain blur of the style sheet.
+for (const one of [brand, tools, $("ask"), $("dock")]) glass(one);
 for (const one of [$("earlier"), $("help")]) glass(one, { edge: 20, thick: 28, frost: 15 });
 for (const one of [brand, tools, $("dock")]) gel(one);
 gel($("ask"), { lean: 0, swell: 0.012, when: () => !$("ask").classList.contains("is-liquid") });

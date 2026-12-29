@@ -26,17 +26,18 @@ export function refraction(edge, thick, gap = 0) {
 }
 
 /**
- * Two pictures of a rounded shape. The first says where each pixel looks instead of straight through: red left or right,
- * green up or down, the middle tone not at all. `zoom` enlarges what lies under it, like a lens. The second is opaque at the
- * rim and clear in the middle.
+ * A picture of a rounded shape that says where each pixel looks instead of straight through: red left or right, green up or
+ * down, the middle tone not at all. `zoom` enlarges what lies under it, like a lens. Blue says how clear the glass is there:
+ * fully at the rim, not at all in the middle. One picture for both, because the browser sends it to the graphics card for
+ * every frame.
  */
-function pictures(width, height, radius, { edge, thick, gap, zoom = 1 }) {
+function picture(width, height, radius, { edge, thick, gap, zoom = 1 }) {
   const aside = refraction(edge, thick, gap);
   const lens = 1 - 1 / zoom;
   const most = Math.max(...aside) + Math.max(width, height) * 0.5 * lens;
-  const [bends, rim] = [0, 1].map(() => Object.assign(document.createElement("canvas"), { width, height }));
-  const [a, b] = [bends, rim].map((canvas) => canvas.getContext("2d"));
-  const [map, mask] = [a.createImageData(width, height), b.createImageData(width, height)];
+  const canvas = Object.assign(document.createElement("canvas"), { width, height });
+  const context = canvas.getContext("2d");
+  const map = context.createImageData(width, height);
   const round = Math.min(radius, width / 2, height / 2);
   for (let y = 0, at = 0; y < height; y++) {
     for (let x = 0; x < width; x++, at += 4) {
@@ -51,29 +52,27 @@ function pictures(width, height, radius, { edge, thick, gap, zoom = 1 }) {
       const deep = Math.max(0, inside);
       const step = Math.floor(deep);
       const far = deep < edge ? aside[step] + (aside[step + 1] - aside[step]) * (deep - step) : 0;
-      map.data.set([128 - ((nx * far + px * lens) / most) * 127, 128 - ((ny * far + py * lens) / most) * 127, 128, 255], at);
       const clear = Math.max(0, Math.min(1, (edge * 0.9 - inside) / (edge * 0.55)));
-      mask.data.set([255, 255, 255, 255 * clear * clear * (3 - 2 * clear)], at);
+      map.data.set([128 - ((nx * far + px * lens) / most) * 127, 128 - ((ny * far + py * lens) / most) * 127, 255 * clear * clear * (3 - 2 * clear), 255], at);
     }
   }
-  a.putImageData(map, 0, 0);
-  b.putImageData(mask, 0, 0);
-  return { bends: bends.toDataURL(), rim: rim.toDataURL(), scale: most * (256 / 127) };
+  context.putImageData(map, 0, 0);
+  return { map: canvas.toDataURL(), scale: most * (256 / 127) };
 }
 
 /** A filter that shows what lies behind a piece of glass of this size. With `frost`, its middle is blurred by so much. */
 export function bendingFilter(id, { width, height, radius, edge, thick = edge, gap = 6, zoom = 1, frost = 0 }) {
   shelf.querySelector(`#${id}`)?.remove();
-  const { bends, rim, scale } = pictures(width, height, radius, { edge, thick, gap, zoom });
+  const { map, scale } = picture(width, height, radius, { edge, thick, gap, zoom });
   const whole = { x: 0, y: 0, width, height };
   const filter = make("filter", { id, ...whole, filterUnits: "userSpaceOnUse", primitiveUnits: "userSpaceOnUse", "color-interpolation-filters": "sRGB" },
-    make("feImage", { href: bends, ...whole, preserveAspectRatio: "none", result: "bends" }),
-    make("feDisplacementMap", { in: "SourceGraphic", in2: "bends", scale, xChannelSelector: "R", yChannelSelector: "G", result: "bent" }));
+    make("feImage", { href: map, ...whole, preserveAspectRatio: "none", result: "map" }),
+    make("feDisplacementMap", { in: "SourceGraphic", in2: "map", scale, xChannelSelector: "R", yChannelSelector: "G", result: "bent" }));
   // The directions come in 256 steps. A breath of blur hides them.
   filter.append(make("feGaussianBlur", { in: "bent", stdDeviation: frost > 0 ? 0.8 : 0.35, result: "smooth" }));
   if (frost > 0) {
     filter.append(
-      make("feImage", { href: rim, ...whole, preserveAspectRatio: "none", result: "rim" }),
+      make("feColorMatrix", { in: "map", values: "0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 1 0 0", result: "rim" }),
       make("feComposite", { in: "smooth", in2: "rim", operator: "in", result: "edge" }),
       make("feGaussianBlur", { in: "SourceGraphic", stdDeviation: frost, edgeMode: "duplicate", result: "frost" }),
       make("feMerge", {}, make("feMergeNode", { in: "frost" }), make("feMergeNode", { in: "edge" })),
@@ -87,7 +86,7 @@ export const canBend = Boolean(navigator.userAgentData?.brands.some(({ brand }) 
 let made = 0;
 const all = [];
 
-/** Keeps the glass of a floating element in step with its size. */
+/** Keeps the glass of a floating element in step with its size. Each new size costs some milliseconds. */
 export function glass(element, { edge = 14, thick = 19, frost = 7 } = {}) {
   all.push(element);
   if (!canBend) return;
@@ -113,7 +112,7 @@ document.addEventListener("pointermove", ({ clientX, clientY }) => {
       if (!width) continue;
       const [x, y] = [clientX - left, clientY - top];
       const far = Math.hypot(Math.max(-x, 0, x - width), Math.max(-y, 0, y - height));
-      if (far > 260) {
+      if (far > 150) {
         if (element.style.getPropertyValue("--tilt")) element.style.removeProperty("--tilt");
         continue;
       }

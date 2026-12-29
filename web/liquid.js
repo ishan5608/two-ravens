@@ -40,6 +40,8 @@ uniform vec2 uLight; uniform float uEdge;   // the lamp, and how dark the edge i
 uniform vec4 uRing[${RINGS}];               // x, y, age, strength
 uniform vec4 uShadow;
 
+// Written with care for graphics cards: pow() of a number below 0 is no number there, and smoothstep() may only go upwards.
+float bell(float x) { return exp(-x * x); }
 float push(float x) {
   float at = clamp((x - uBox.x) / uBox.z, 0., 1.) * float(uNodes - 1);
   int i = int(floor(at));
@@ -71,7 +73,7 @@ vec3 behind(vec2 p, float soft) {
 }
 vec4 bird(int i, vec2 at) {
   if (at.x < 0. || at.x > 92. || at.y < 0. || at.y > 72.) return vec4(0.);
-  return texture(uBirds, vec2((at.x / 92. + float(i)) * .5, at.y / 72.));
+  return textureLod(uBirds, vec2((at.x / 92. + float(i)) * .5, at.y / 72.), 0.);
 }
 /** Both ravens as the surface shows them: upside down, bent with it, and lost with the depth. */
 vec4 mirrored(vec2 p, vec3 n, float squeeze) {
@@ -110,8 +112,8 @@ void main() {
     float under = edge(p - vec2(0., 12.));
     float dark = uShadow.a * max(exp(-max(under, 0.) / 14.) - .06, 0.) * smoothstep(-4., 22., p.y - uBox.y);
     outer = vec4(uShadow.rgb * dark, dark);
-    float lamp = exp(-pow((p.x - uMoon.x) / 150., 2.));
-    float gathered = exp(-pow((p.y - uBox.y - uBox.w - 10.) / 7., 2.)) * smoothstep(uRadius, uRadius * 2.6, min(p.x - uBox.x, uBox.x + uBox.z - p.x));
+    float lamp = bell((p.x - uMoon.x) / 150.);
+    float gathered = bell((p.y - uBox.y - uBox.w - 10.) / 7.) * smoothstep(uRadius, uRadius * 2.6, min(p.x - uBox.x, uBox.x + uBox.z - p.x));
     outer.rgb += uSky * gathered * (.02 + .15 * lamp) * uShine;
   }
   if (cover <= 0.) { colour = outer; return; }
@@ -153,7 +155,7 @@ void main() {
   // What it mirrors: the ravens, the sky above and the ground below, more at flat angles.
   vec4 image = mirrored(p, n, mix(2.1, 1., smoothstep(0., .8, t))) * uMirror;
   seen = seen * (1. - image.a) + image.rgb;
-  float flat_ = .02 + .98 * pow(1. - n.z, 3.);
+  float low = max(1. - n.z, 0.), flat_ = .02 + .98 * low * low * low;
   seen = mix(seen, mix(uGround, uSky, .5 - .5 * n.y / max(length(n.xy), .001) * smoothstep(0., .25, length(n.xy))), flat_ * uShine);
 
   // The lamp on the surface, and the thin bright line around it: brightest where the edge faces the light, and where it leaves.
@@ -163,9 +165,9 @@ void main() {
   vec2 away = p - uLight;
   float facing = pow(abs(dot(normalize(out_ + 1e-4), normalize(away + 1e-4))), 1.5);
   float close = exp(-away.x * away.x / 90000.);
-  float line = smoothstep(1.9, .35, inside);
+  float line = 1. - smoothstep(.35, 1.9, inside);
   seen = mix(seen, uSky, line * (.2 + .75 * facing * close) * uShine);
-  seen *= 1. - uEdge * smoothstep(0., 5., inside) * smoothstep(13., 5., inside);
+  seen *= 1. - uEdge * smoothstep(0., 5., inside) * (1. - smoothstep(5., 13., inside));
 
   float whole = cover * (1. - paper);
   vec4 onPaper = paper > 0. ? mirrored(p, vec3(0., 0., 1.), 1.) * uMirror * .62 * paper : vec4(0.);
@@ -249,6 +251,7 @@ export function createLiquid({ ravens }) {
   let finest = known; // pixels computed for one of the page
   let late = 0;
   let broken = false;
+  let rested = false; // whether the last frame was left out
   let shift = 0; // from the corner of the glass to where the ravens' places are counted from
   const lamp = { x: 0, y: -120, tx: 0, ty: -120 };
 
@@ -436,11 +439,14 @@ export function createLiquid({ ravens }) {
     lamp.x += (lamp.tx - lamp.x) * ease;
     lamp.y += (lamp.ty - lamp.y) * ease;
     ravens.sway();
-    draw();
+    // When only the light wanders along the edge of a card, every second frame is enough.
+    const still = shape.hollow && quiet > 0 && !birds.some(({ moves, there, up }) => moves && there && up < 34);
+    rested = still && !rested;
+    if (!rested) draw();
     const lampMoves = Math.abs(lamp.tx - lamp.x) + Math.abs(lamp.ty - lamp.y) > 0.6;
     const moonMoves = moonAt !== moonWas;
     moonWas = moonAt;
-    if (!isCalm() || lampMoves || moonMoves || birds.some(({ moves }) => moves)) wake();
+    if (rested || !isCalm() || lampMoves || moonMoves || birds.some(({ moves }) => moves)) wake();
   }
   function wake() {
     if (frame || !shape) return;
