@@ -10,7 +10,7 @@ import { Comparison } from "./comparison.ts";
 import { describeContext, readContext, type Context } from "./context.ts";
 import { docker, type Environment } from "./environment.ts";
 import { LETTERS, describeOutcome, describeRound, describeUnreached, insideJob, readTrials, reduce, usesInnerParts, usesPrivateModules, type TrialReport } from "./flock.ts";
-import { countVotes, describeClaims, describeInputs, fitSchema, judgeSchema, linesOf, namesOnly, ownWords, readPromises, type Judged, type Promises } from "./muninn.ts";
+import { countVotes, describeClaims, claimsOf, describeInputs, fitSchema, judgeSchema, linesOf, namesOnly, ownWords, readClaimTrials, readingSchema, type Judged, type Promises, type Reading } from "./muninn.ts";
 import { Ravens, type TraceParent } from "./ravens.ts";
 import { headlineOf, markdown, type Evidence, type PromiseResult, type Report, type Surprise, type Wording } from "./report.ts";
 import { writeWhole, type ReviewFolder } from "./steps.ts";
@@ -145,9 +145,16 @@ export async function runReview(folder: ReviewFolder, options: ReviewOptions): P
       };
     }
     steps["muninn-promises"] = async (run) => {
-      const promises = await folder.once<Promises>("muninn-promises", () => ravens.tell("muninn-promises", `${pullText}\n\n${comparison.docs ? `<documentation_changes>\n${comparison.docs}\n</documentation_changes>\n\n` : ""}# What it says, line by line\n${lines.map((line, i) => `${i + 1}. ${line}`).join("\n")}\n\n${diffText}\n\n${describeContext(context)}`,
-        (reply) => readPromises(reply, lines), "Reply with a JSON block with the claims first, exactly in the format from your instructions, then the trials.", under(run)));
-      folder.emit("promises", { claims: promises.claims, invented: promises.invented });
+      const text = `# What the pull request says, line by line\n${lines.map((line, i) => `${i + 1}. ${line}`).join("\n")}`;
+      const read = await folder.once<Reading>("muninn-reads", () => ravens.ask("muninn-reads", `${diffText}\n\n${text}`, readingSchema, under(run)));
+      const claims = claimsOf(read, lines);
+      folder.emit("promises", { claims });
+      const promises = await folder.once<Promises>("muninn-promises", async () => {
+        const asked = claims.filter(({ kind }) => kind === "changes").slice(0, 5);
+        if (asked.length === 0) return { claims, trials: [] };
+        const trials = await ravens.tell("muninn-promises", `${material}\n\n# The claims\n${describeClaims(asked)}`, (reply) => { const found = readClaimTrials(reply, asked); return found.length > 0 ? found : undefined; }, "I found no complete trial in that. Reply with a heading such as \"### Claim 1: what it shows\" and a Python code block for each claim, each with INPUTS and def run(x).", under(run)).catch(() => []);
+        return { claims, trials };
+      });
       return { claims: promises.claims.length };
     };
     steps.flight = async () => {

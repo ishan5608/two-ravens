@@ -15,7 +15,7 @@ const EFFECT = { b: "breaks", h: "hangs", l: "loses something", v: "different re
 const LOUD = new Set(["b", "h", "l", "v", "a", "o", "e", "t", "w", "s"]);
 const STEPS = {
   environment: "made to run", context: "code read", "huginn-values": "odd values", "huginn-removed": "removed lines", "huginn-sizes": "sizes", "huginn-state": "state", "huginn-mixes": "combinations", "huginn-texts": "text",
-  "muninn-promises": "promises", flight: "first flight", "huginn-closer": "closer look", "second-flight": "second flight", settle: "confirmed", "muninn-fit": "three votes", evidence: "scripts", "muninn-judge": "judged", report: "report", comment: "decided",
+  "muninn-reads": "text read", "muninn-promises": "promises", flight: "first flight", "huginn-closer": "closer look", "second-flight": "second flight", settle: "confirmed", "muninn-fit": "three votes", evidence: "scripts", "muninn-judge": "judged", report: "report", comment: "decided",
 };
 
 let state;

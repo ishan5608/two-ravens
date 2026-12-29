@@ -64,16 +64,21 @@ export function headlineOf(promises: PromiseResult[], surprises: Surprise[], inp
   const open = surprises.filter(({ decision }) => !decision);
   const loud = open.filter(({ matters }) => matters !== "low");
   const broken = promises.filter(({ verdict }) => verdict === "broken");
-  const kept = promises.filter(({ verdict }) => verdict === "kept");
   const testable = promises.filter(({ kind }) => kind === "changes");
   const things = (count: number) => (count === 1 ? "one thing" : `${count} things`);
+  const all = `${inputs.toLocaleString("en")} inputs`;
+  const missing = testable.length - testable.filter(({ verdict }) => verdict === "kept").length;
   if (inputs === 0) return { headline: "No input could run this change, so there is nothing to say about it.", mood: "open" };
-  if (loud.length > 0 && broken.some(({ kind }) => kind === "keeps")) return { headline: `Says nothing changes, but ${things(loud.length)} ${loud.length === 1 ? "does" : "do"}.`, mood: "bad" };
-  if (loud.length > 0) return { headline: `${kept.length > 0 && broken.length === 0 ? "Does what it says, but also changes" : "Changes"} ${things(loud.length)} it doesn't mention.`, mood: "bad" };
-  if (broken.length > 0) return { headline: "Doesn't do what it says.", mood: "bad" };
-  const rest = open.length > 0 ? `Only ${open.length === 1 ? "a small change" : "small changes"} beyond that.` : `Nothing else found in ${inputs.toLocaleString("en")} inputs.`;
-  if (testable.length === 0) return { headline: open.length > 0 ? `Only ${open.length === 1 ? "a small change" : "small changes"} in ${inputs.toLocaleString("en")} inputs.` : `Found no change for callers in ${inputs.toLocaleString("en")} inputs.`, mood: open_ > 0 ? "open" : "good" };
-  if (kept.length === 0) return { headline: `Couldn't show what it promises. ${rest}`, mood: "open" };
+  if (loud.length > 0) {
+    const changes = `${things(loud.length)} it doesn't mention`;
+    if (broken.some(({ kind }) => kind === "keeps")) return { headline: `Says nothing changes, but ${things(loud.length)} ${loud.length === 1 ? "does" : "do"}.`, mood: "bad" };
+    if (testable.length > 0 && missing === 0) return { headline: `Does what it says, but also changes ${changes}.`, mood: "bad" };
+    return { headline: `Changes ${changes}.${missing > 0 ? ` ${missing === 1 ? "One thing" : `${missing} things`} it claims didn't show up.` : ""}`, mood: "bad" };
+  }
+  const rest = open.length > 0 ? `Only ${open.length === 1 ? "a small change" : "small changes"} beyond that.` : `Nothing else found in ${all}.`;
+  if (testable.length === 0) return { headline: open.length > 0 ? `Only ${open.length === 1 ? "a small change" : "small changes"} in ${all}.` : `Found no change for callers in ${all}.`, mood: open_ > 0 ? "open" : "good" };
+  if (missing === testable.length) return { headline: testable.length === 1 ? `What it claims didn't show up in ${all}.` : `None of the ${testable.length} things it claims showed up in ${all}.`, mood: "open" };
+  if (missing > 0) return { headline: `${testable.length - missing} of ${testable.length} things it claims showed up. ${rest}`, mood: "open" };
   return { headline: `Does what it says. ${rest}`, mood: "good" };
 }
 

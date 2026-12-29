@@ -15,7 +15,7 @@ export function team(log?: string, wait = 0): ModelProvider {
     const angle = angles.find(([name]) => all.includes(`Your angle: ${name}.`));
     if (angle) return [angle[0], angle[1]];
     if (all.includes("Take a closer look")) return ["closer", block("again", "[1]", "shapes.double(x)")];
-    if (all.includes("List what the pull request says")) return ["promises", '```json\n{"claims": [{"line": 1, "says": "It is faster.", "kind": "untestable"}]}\n```'];
+    if (all.includes("Go through every line in order")) return ["reads", '{"lines": [{"line": 1, "kind": "internal", "says": ""}]}'];
     if (all.includes("Your only question: which claim")) return ["fit", '{"situations": [], "inputs": []}'];
     const ids = [...all.matchAll(/^Finding (\d+)/gm)].map((match) => Number(match[1]));
     return ["judge", JSON.stringify({ findings: ids.map((id) => ({ id, input: "valid", matters: "high", same_as: 0, decided_by: 0, title: "It gives another result now", why: "Everyone who calls it." })) })];

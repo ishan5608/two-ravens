@@ -59,7 +59,7 @@ for (const killAt of [0, 1, 4, 8, 9, 11, 12, 13, 14]) {
     assert.deepEqual(essence(reportOf(folder)), expected);
     // What was on disk isn't asked again.
     const again = readFileSync(log, "utf8").trim().split("\n").filter(Boolean);
-    const ROLES: Record<string, string> = { "huginn-values": "odd values", "huginn-removed": "removed lines", "huginn-sizes": "sizes and limits", "huginn-state": "state and copies", "huginn-mixes": "combinations", "huginn-texts": "text in pieces", "muninn-promises": "promises", "huginn-closer": "closer", "muninn-judge": "judge" };
+    const ROLES: Record<string, string> = { "huginn-values": "odd values", "huginn-removed": "removed lines", "huginn-sizes": "sizes and limits", "huginn-state": "state and copies", "huginn-mixes": "combinations", "huginn-texts": "text in pieces", "muninn-reads": "reads", "huginn-closer": "closer", "muninn-judge": "judge" };
     for (const step of before) if (ROLES[step]) assert.ok(!again.includes(ROLES[step]), `${step} was asked again`);
     assert.ok(calls.length > 0 || killAt < 2);
   });

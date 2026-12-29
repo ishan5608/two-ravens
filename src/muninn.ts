@@ -19,29 +19,31 @@ export interface Claim {
   whole?: boolean;
 }
 
-export const claimsSchema = z.object({
-  claims: z.array(z.object({
-    line: z.coerce.number().int().describe("The number of the line that says it"),
-    says: z.string().min(3).max(240).describe("What a caller of the library should see because of it, in one plain sentence"),
-    kind: z.enum(["changes", "keeps", "untestable"]).describe("changes: behaviour should differ. keeps: it promises that behaviour stays the same (refactor, cleanup, no functional change). untestable: speed, typing, tests, documentation, internals"),
-  })).max(12),
+/** What Muninn says about every line of the text. Every line, so that none is read past. */
+export const readingSchema = z.object({
+  lines: z.array(z.object({
+    line: z.coerce.number().int(),
+    kind: z.enum(["changes", "keeps", "internal", "again", "nothing"]),
+    says: z.string().max(400).describe("For changes and keeps: what a caller should see if the line is true, in one plain sentence with the names from the code. Else empty"),
+  })),
 });
+export type Reading = z.infer<typeof readingSchema>;
 
 
 const SAME = "(?:behaviou?rs?|functionality|semantics|logic|public api|api|results?|output)";
 const KEEPS = new RegExp([
   "\\bno (?:[\\w-]+ ){0,2}(?:behaviou?r(?:al)?|functional(?:ity)?|logic|semantic|api|breaking) (?:changes?|differences?|impact)\\b",
-  `\\b${SAME} (?:(?:is|are|stays?|remains?|has been|have been|was) )?(?:fully |completely |exactly )?(?:unchanged|identical|the same|preserved|intact|unaffected)\\b`,
+  `\\b${SAME} (?:(?:is|are|stays?|remains?|has been|have been|was) )?(?:fully |completely |exactly )?(?:unchanged|identical|the same|preserved|maintained|intact|unaffected)\\b`,
   `\\bwithout (?:any )?(?:changing|altering|affecting|breaking|modifying|changes? (?:to|in)) (?:any |the |its |existing |current |public |observable )*${SAME}`,
   `\\bpreserv(?:es|ed|ing|e) (?:all |the |its |existing |current |original |previous |exact )*${SAME}`,
-  "\\bpure(?:ly)? (?:an? )?(?:internal )?refactor", "\\bbehaviou?r[- ]preserving\\b", "\\b(?:same|identical) behaviou?r\\b", "\\b(?:full(?:y)?|100%|completely) backwards?[- ]compatib",
+  "\\bpure(?:ly)? (?:an? )?(?:internal )?refactor", "\\bbehaviou?r[- ]preserving\\b", "\\b(?:same|identical|unchanged) behaviou?r\\b", "\\b(?:full(?:y)?|100%|completely) backwards?[- ]compatib",
 ].join("|"), "i");
 /** "Nothing changes", about everything. "Default behaviour is unchanged" or "no API change" promise less. */
 const WHOLE = new RegExp([
   "\\bno (?:(?:intended|user[- ]visible|user[- ]facing|runtime|observable|other|external|actual) )*(?:behaviou?r(?:al)?|functional(?:ity)?|logic|semantic) (?:changes?|differences?)\\b", "\\bpure(?:ly)? (?:an? )?(?:internal )?refactor", "\\bbehaviou?r[- ]preserving\\b",
   "\\bwithout (?:any )?(?:changing|altering|affecting|breaking|modifying) (?:(?:any|the|its|existing|current|observable) )*(?:logic or )?(?:behaviou?r|functionality|semantics)\\b",
   "\\bpreserv(?:es|ed|ing|e) (?:all (?:the )?)?(?:existing|current|original) (?:behaviou?r|functionality)\\b",
-  "(?:^|[^\\w\\s`-]\\s*|\\b(?:all|the|existing|runtime|current|that|and|so) )(?:behaviou?r|functionality) (?:(?:is|are|remains?|stays?) )?(?:completely |fully )?(?:unchanged|preserved|intact|identical|the same)\\b",
+  "(?:^|[^\\w\\s`-]\\s*|\\b(?:all|the|existing|runtime|current|that|and|so) )(?:behaviou?r|functionality) (?:(?:is|are|remains?|stays?) )?(?:completely |fully )?(?:unchanged|preserved|maintained|intact|identical|the same)\\b",
 ].join("|"), "i");
 const LIMITED = /\b(unless|except|when|if|for|on|other than|apart from|default|otherwise|outside|in case|where|to ensure|to verify)\b/i;
 /** Lines of a template that nobody filled in. */
@@ -54,7 +56,9 @@ export const ownWords = (text: string): string => text.replace(/<!-- START COPIL
 export function linesOf(text: string, most = 60): string[] {
   const lines: string[] = [];
   let code = false;
-  for (const line of text.split("\n")) {
+  // Text that was wrapped at a fixed width: a line that starts in the middle of a sentence belongs to the one before.
+  const unwrapped = text.replace(/([^\n]{40,}[^\n.!?:;|`])\n\+?[ \t]*(?=[a-z(`"'][^\n]*)(?![-*+] )/g, "$1 ");
+  for (const line of unwrapped.split("\n")) {
     if (/^\s*(```|~~~)/.test(line)) code = !code;
     if (code || /^\s*(```|~~~|\||<\/?\w|[-=*_]{3,}\s*$)/.test(line) || TEMPLATE.test(line)) continue;
     const words = /^\s*#+\s/.test(line) ? 3 : 1; // a short heading, such as "Test plan", says nothing
@@ -71,42 +75,32 @@ export function keepsIn(lines: string[]): { quote: string; whole: boolean }[] {
   return found.map((quote) => ({ quote, whole: WHOLE.test(quote) && !LIMITED.test(quote) }));
 }
 
-export interface Promises { claims: Claim[]; trials: { name: string; code: string; claim: number }[]; /** Claims that named no line of the text. */ invented: number }
+export interface Promises { claims: Claim[]; trials: { name: string; code: string; claim: number }[] }
 
-/**
- * Reads the claims and their trials, and keeps claims that name a line of the pull request. The claims are JSON,
- * the trials are normal code blocks under a heading "### Claim 1: name".
- */
-export function readPromises(reply: string, lines: string[]): Promises | undefined {
-  const block = /```json\s*\n([\s\S]*?)\n\s*```/.exec(reply)?.[1] ?? /^\s*(\{[\s\S]*?\n\})\s*$/m.exec(reply)?.[1];
-  let parsed: z.infer<typeof claimsSchema>;
-  try {
-    parsed = claimsSchema.parse(JSON.parse(block ?? ""));
-  } catch {
-    return undefined;
-  }
-  const numbers = new Map<number, number>(); // the model's number -> ours
-  const claims: Claim[] = [];
-  parsed.claims.forEach(({ line, says, kind }, i) => {
-    const quote = lines[line - 1];
-    if (!quote) return;
-    claims.push({ id: claims.length + 1, quote, says, kind });
-    numbers.set(i + 1, claims.length);
+/** The claims in what Muninn read, at most ten. The words are always the text's own, because Muninn only names lines. */
+export function claimsOf({ lines: read }: Reading, lines: string[]): Claim[] {
+  const kinds = new Map(read.map((item) => [item.line, item]));
+  const keeps = new Map(keepsIn(lines).map(({ quote, whole }) => [quote, whole]));
+  const claims = lines.flatMap((quote, i): Omit<Claim, "id">[] => {
+    const { kind, says } = kinds.get(i + 1) ?? { kind: "nothing", says: "" };
+    const same = /\b(unchanged|(?:the |stays? )?same|no (?:\w+ )?(?:change|difference)s?|preserv\w+|intact|identical)\b/i;
+    // Code has the last word on "nothing changes", unless the line also says what does change.
+    if (keeps.has(quote) && (kind !== "changes" || same.test(says))) return [{ quote, says: "Callers should see no difference.", kind: "keeps", whole: keeps.get(quote)! }];
+    if (kind === "changes" || kind === "keeps") return [{ quote, says: says.trim() || quote, kind }];
+    return kind === "internal" ? [{ quote, says: "", kind: "untestable" }] : [];
   });
-  const parts = reply.split(/^(?=#+\s*claim\s*\d+)/im).slice(1);
-  const trials = parts.flatMap((part) => {
-    const claim = numbers.get(Number(/\d+/.exec(part)![0]));
-    const kind = claims.find(({ id }) => id === claim)?.kind;
-    return claim && kind === "changes" ? readTrials(part).map(({ name, code }) => ({ name: `promise ${claim}: ${name}`, code, claim })) : [];
+  const worth = ({ kind, whole }: Omit<Claim, "id">) => (whole ? 0 : kind === "changes" ? 1 : kind === "keeps" ? 2 : 3);
+  // The three kinds take their places by weight, and the text's own order stays within each.
+  const testable = claims.filter(({ kind }) => kind !== "untestable").sort((a, b) => worth(a) - worth(b)).slice(0, 8);
+  return [...testable, ...claims.filter(({ kind }) => kind === "untestable").slice(0, 2)].map((claim, i) => ({ id: i + 1, ...claim }));
+}
+
+/** Trials under headings such as "### Claim 1: what it shows". */
+export function readClaimTrials(reply: string, claims: Claim[]): Promises["trials"] {
+  return reply.split(/^(?=[#*\s]*claim\s*\d+)/im).flatMap((part) => {
+    const claim = Number(/^[#*\s]*claim\s*(\d+)/i.exec(part)?.[1]);
+    return claims.some(({ id, kind }) => id === claim && kind === "changes") ? readTrials(part).map(({ name, code }) => ({ name: `promise ${claim}: ${name}`, code, claim })) : [];
   });
-  const invented = parsed.claims.length - claims.length;
-  const sure = keepsIn(lines).sort((a, b) => Number(b.whole) - Number(a.whole)).slice(0, 2);
-  for (const { quote, whole } of sure) {
-    const known = claims.find((claim) => claim.quote === quote && claim.kind !== "changes");
-    if (known) Object.assign(known, { kind: "keeps", whole });
-    else claims.push({ id: claims.length + 1, quote, says: "Callers should see no difference.", kind: "keeps", whole });
-  }
-  return { claims, trials, invented };
 }
 
 /** One narrow question, because small models answer it far better than several at once: does a claim speak of this input? */
@@ -154,8 +148,12 @@ export function namesOnly(sentence: string, evidence: string): boolean {
 
 export const MUNINN = [
   {
-    id: "muninn-promises", name: "Muninn: promises", description: "Lists what the pull request promises and tests it",
-    instructions: `${ROLE}\n\nThe pull request's text is also given as numbered lines. List the lines that say something about behaviour, at most 10, the most important first, each by its number: that something is fixed, added, removed, accepted or refused, that it now gives something else, or that nothing changes. The title counts too, and so do summaries that a bot wrote: they often claim things that the code doesn't do. When two lines say the same, take the more precise one. Don't add claims of your own.\\nFor the 5 most important claims that something changes, write a trial that shows it: inputs for which the old version should do one thing and the new version another, and some inputs next to them for which nothing should change.\n\n${TRIAL_RULES}\n\nReply with the claims as JSON, then a heading and a code block for each claim of kind "changes":\n\n\`\`\`json\n{"claims": [{"line": 1, "says": "what a caller should see, in one plain sentence", "kind": "changes"}]}\n\`\`\`\n\n### Claim 1: what the trial shows\n\`\`\`python\nthe whole module, with INPUTS and run(x)\n\`\`\`\n\nThe kinds are: "changes" (behaviour should differ), "keeps" (it promises that behaviour stays the same: refactor, cleanup, no functional change) and "untestable" (speed, typing, tests, documentation, internals). If it says nothing about behaviour, the list is empty.`,
+    id: "muninn-reads", name: "Muninn: reading", description: "Reads the pull request's text line by line",
+    instructions: `${ROLE}\n\nYou get the pull request's text as numbered lines, and the change itself. Go through every line in order, leave none out, and say what kind of statement it is:\n- "changes": it says that something behaves differently for people who call or use the code: fixed, added, removed, renamed, accepted, refused, expanded, improved, more thorough, now gives something else. Take the words seriously, also when they are vague or when a bot wrote them.\n- "keeps": it says that behaviour stays the same: refactor, cleanup, no functional change, unchanged.\n- "internal": it speaks of speed, memory, typing, tests, documentation, tools or inner structure.\n- "again": it says the same as an earlier line.\n- "nothing": a heading, a thank-you, a link, a question, a plan for later.\nDon't judge whether a line is true, and don't wonder whether the code really does it. That is found out later by running it.`,
+  },
+  {
+    id: "muninn-promises", name: "Muninn: promises", description: "Writes a trial for everything the pull request promises",
+    instructions: `${ROLE}\n\nThe pull request makes the claims listed at the end. Write one trial for each: inputs for which the old version should do one thing and the new version another if the claim is true, and some inputs next to them for which nothing should change. Write it also when you doubt that the claim is true. The trial decides.\n\n${TRIAL_RULES}\n\nReply with a heading and a code block for each claim, with the claim's number:\n\n### Claim 1: what the trial shows\n\`\`\`python\nthe whole module, with INPUTS and run(x)\n\`\`\``,
   },
   {
     id: "muninn-fit", name: "Muninn: fit", description: "Says which promise speaks of which input",
