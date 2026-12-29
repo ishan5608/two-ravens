@@ -882,7 +882,7 @@ function drawDock(now) {
 // ---------- a way around, for the first result ----------
 const TOUR = [
   { at: () => strip, say: ["Each mark is one input.", "Both versions ran with it. Tall marks came out different: red ones nobody mentioned, gold ones were promised."] },
-  { at: () => document.querySelector(".evidence"), say: ["This is the proof.", "The same code on both versions, and what came out of each. You can copy the script and run it yourself."] },
+  { at: () => document.querySelector(".evidence"), say: ["This is the proof.", "The same code on both versions, and what came out. Copy the script and run it yourself."] },
   { at: () => $("dock"), say: ["You decide.", "Nothing is posted without you, and after your last decision you still have five seconds to undo it."] },
 ];
 let tour = -1;

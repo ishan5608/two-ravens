@@ -26,6 +26,10 @@ function light(name) {
   return node("linearGradient", { id: `light-${name}`, gradientUnits: "userSpaceOnUse", x1: 0, y1: 8, x2: 0, y2: 29 }, ...stops);
 }
 
+const BEAT = ["f0", "f1", "f2", "f3", "f2", "f1"];
+/** The drawing for a moment of the wings' beat, whatever the number. */
+export const wingbeat = (beats) => BEAT[((Math.floor(beats) % BEAT.length) + BEAT.length) % BEAT.length] ?? BEAT[0];
+
 /** @param {{ perch: HTMLElement, caption: HTMLElement }} place the edge they sit on, and the words next to Huginn */
 export function createRavens({ perch, caption }) {
   const motion = matchMedia("(prefers-reduced-motion: reduce)");
@@ -78,7 +82,8 @@ export function createRavens({ perch, caption }) {
 
   function step(now) {
     frame = 0;
-    const dt = Math.min(48, now - last) / 1000;
+    // A frame's time can lie a little before the moment that asked for it.
+    const dt = Math.max(0, Math.min(48, now - last)) / 1000;
     last = now;
     let busy = hunting;
     birds.forEach((one, i) => {
@@ -128,7 +133,7 @@ export function createRavens({ perch, caption }) {
         // Quick beats to get away and to land, long ones in between, with the wings held out.
         const gliding = far > 150 && far < 520 && !led && one.high === undefined;
         one.wing += dt * (led ? 13 : far < 110 ? 17 : gliding ? 5 : 15);
-        one.f = ["f0", "f1", "f2", "f3", "f2", "f1"][Math.floor(one.wing + i * 2) % 6];
+        one.f = wingbeat(one.wing + i * 2);
         if (gliding && one.f === "f3") one.f = "f2";
         busy = true;
       } else {

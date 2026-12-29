@@ -135,3 +135,9 @@ test("the example on the start page is a whole check, and tells nothing about th
   const report = events.find(({ type }: { type: string }) => type === "report").report;
   assert.ok(report.surprises.length > 0 && events.some(({ type, resumed }: { type: string; resumed?: boolean }) => type === "worker" && resumed));
 });
+test("the ravens have a drawing for every moment, also when the clock runs backwards for a bit", async () => {
+  const { COLOURS, wingbeat } = await load("ravens");
+  const { FRAMES } = await load("frames");
+  for (const beats of [0, 0.4, 5.99, 6, 1234.5, -0.0001, -1, -6, -7.3, NaN]) assert.equal(FRAMES[wingbeat(beats)]?.length, COLOURS.length + 1, String(beats));
+  assert.deepEqual([0, 1, 2, 3, 4, 5, 6].map(wingbeat), ["f0", "f1", "f2", "f3", "f2", "f1", "f0"]);
+});
