@@ -132,15 +132,7 @@ export function group(result: TrialResult): Difference[] {
  * every kind first, then a second example of each, from another trial if possible.
  */
 export function pick(differences: Difference[], limit = 12, perKind = 4): Difference[] {
-  const kinds = new Map<string, Difference[]>();
-  for (const difference of differences) {
-    if (MINOR.has(difference.effect)) continue;
-    const { example, effect } = difference;
-    const message = (outcome: Outcome) => (outcome.kind === "raised" ? `${outcome.type} ${(outcome.text ?? "").replace(/['"][^'"]*['"]|\d+/g, "_").slice(0, 50)}` : outcome.kind);
-    const key = [effect, message(example.old), message(example.new), example.places.join(",")].join("|");
-    kinds.set(key, [...(kinds.get(key) ?? []), difference]);
-  }
-  const lines = [...kinds.values()].map((list) => {
+  const lines = [...kindsOf(differences).values()].map((list) => {
     const first = [...new Map(list.map((difference) => [difference.trial, difference])).values()];
     return [...first, ...list.filter((difference) => !first.includes(difference))].slice(0, perKind);
   });
@@ -149,6 +141,19 @@ export function pick(differences: Difference[], limit = 12, perKind = 4): Differ
     for (const line of lines) if (line[turn] && picked.length < limit) picked.push(line[turn]);
   }
   return picked.sort((a, b) => EFFECTS.indexOf(a.effect) - EFFECTS.indexOf(b.effect));
+}
+
+/** Differences from all trials that look like the same thing: same effect, same errors, same changed lines. */
+export function kindsOf(differences: Difference[]): Map<string, Difference[]> {
+  const kinds = new Map<string, Difference[]>();
+  for (const difference of differences) {
+    if (MINOR.has(difference.effect)) continue;
+    const { example, effect } = difference;
+    const message = (outcome: Outcome) => (outcome.kind === "raised" ? `${outcome.type} ${(outcome.text ?? "").replace(/['"][^'"]*['"]|\d+/g, "_").slice(0, 50)}` : outcome.kind);
+    const key = [effect, message(example.old), message(example.new), example.places.join(",")].join("|");
+    kinds.set(key, [...(kinds.get(key) ?? []), difference]);
+  }
+  return kinds;
 }
 
 interface Spec { id: number; code: string; /** Makes a short script for this input instead of running the inputs. */ script?: string; /** Time for one input. */ seconds?: number; only?: number[]; shrink?: number[] }

@@ -61,11 +61,16 @@ export function readPromises(reply: string, source: string): Promises | undefine
 
 /** One narrow question, because small models answer it far better than several at once: does a claim speak of this input? */
 export const fitSchema = z.object({
-  situations: z.array(z.object({ claim: z.number().int(), needs: z.string().max(300).describe("What an input must have or do to be the situation this claim speaks of, as a checklist") })),
+  situations: z.array(z.object({
+    claim: z.number().int(),
+    needs: z.string().max(300).describe("What an input must have or do to be the situation this claim speaks of, as a checklist"),
+    promises: z.string().max(200).describe("What the new result must look like for such an input, compared with the old one, if the claim is true"),
+  })),
   inputs: z.array(z.object({
     input: z.string().describe("The input's number, such as 3B"),
     lacks: z.string().max(160).describe("What this input lacks from the checklist of the closest claim, or an empty string"),
-    claim: z.number().int().describe("Number of the claim whose checklist this input meets completely, or 0"),
+    against: z.string().max(160).describe("What in the new result goes against what that claim promises, such as something that is lost or an error where it promises a fix, or an empty string"),
+    claim: z.number().int().describe("Number of the claim whose checklist this input meets completely and whose promise the new result fulfils, or 0"),
   })),
 });
 export type Fits = z.infer<typeof fitSchema>;
@@ -104,7 +109,7 @@ export const MUNINN = [
   },
   {
     id: "muninn-fit", name: "Muninn: fit", description: "Says which promise speaks of which input",
-    instructions: `${ROLE}\n\nA pull request makes claims. For each listed input the old and the new version gave different results. Your only question: which claim speaks of exactly this input?\n\nFirst write down for every claim what an input must have to be the situation it speaks of: the option, block, type, order, error or feature that its words name. Then go through every input and check that list literally against the input's own text. Say what it lacks. An input that lacks one part doesn't belong to the claim, even when its result changed in a similar way: that is a side effect, and finding those is the reason you are asked. If a claim says "refactor", "cleanup", "faster" or "internal", no input belongs to it.`,
+    instructions: `${ROLE}\n\nA pull request makes claims. For each listed input the old and the new version gave different results. Your only question: which claim speaks of exactly this input?\n\nFirst write down for every claim what an input must have to be the situation it speaks of: the option, block, type, order, error or feature that its words name. And write down what the new result must look like if the claim is true. Then go through every input and check that list literally against the input's own text. Say what it lacks. Compare its two results: if the new one goes against the promise, say how. An input that lacks one part doesn't belong to the claim, even when its result changed in a similar way, and neither does an input whose result got worse where the claim promises something better. Those are side effects, and finding them is the reason you are asked. If a claim says "refactor", "cleanup", "faster" or "internal", no input belongs to it.`,
   },
   {
     id: "muninn-judge", name: "Muninn: judge", description: "Says what each unannounced change means for callers",

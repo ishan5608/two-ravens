@@ -17,6 +17,7 @@ header{display:flex;flex-wrap:wrap;align-items:center;gap:12px 28px;padding-bloc
 .name{display:flex;align-items:center;gap:10px;color:inherit;text-decoration:none;font-weight:800;font-size:20px}
 .name svg{width:50px;fill:currentColor}
 #ask{display:flex;flex:1 1 420px;gap:8px}
+#ask button{flex:none}
 #ask label{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 input,select{min-height:44px;padding:0 12px;border:2px solid var(--line);border-radius:3px;background:var(--snow);width:100%}
 .past{display:flex;align-items:center;gap:8px;color:var(--soft);font-size:15px;white-space:nowrap}
@@ -52,8 +53,10 @@ canvas{display:block;width:100%}
 @keyframes flap{from{transform:scaleY(1.04)}to{transform:scaleY(-.55) translateY(-6px)}}
 .dead #birds .near,.dead #birds .far{animation-play-state:paused}
 .dead #field,.dead #birds{filter:grayscale(1) opacity(.42)}
+#legend{margin:0;padding:0 max(4vw,16px) 18px;color:var(--soft);font-size:15px}
+#legend b{color:var(--berry)}
 #tip{position:absolute;z-index:3;margin:0;padding:10px 14px;max-width:min(440px,80vw);background:var(--ink);color:var(--snow);font-size:14px;line-height:1.4;border-radius:3px;pointer-events:none;white-space:pre-wrap;overflow-wrap:anywhere}
-#process{margin:0;color:var(--soft);font-size:15px;font-variant-numeric:tabular-nums}
+#process{margin:0;color:var(--soft);font-size:15px}
 .dead #process{color:var(--ink);font-weight:600;font-size:17px}
 #plug{background:none;color:var(--berry);border-color:var(--berry)}
 #plug:hover{background:var(--berry);color:var(--onberry)}
@@ -93,6 +96,7 @@ pre{margin:0 0 10px;padding:14px 16px;background:var(--code);border:1px solid va
 #more p,#more ul{margin:0 0 14px}#more ul{padding-left:18px}
 #steps{display:flex;flex-wrap:wrap;gap:6px;list-style:none;margin:0;padding:0}
 #steps li{padding:3px 9px;border:1px solid var(--line);border-radius:3px}
+#stepnote{margin:12px 0 0}
 #steps .saved{border-color:var(--ink);color:var(--ink)}
 #steps .kept{background:var(--ink);border-color:var(--ink);color:var(--snow)}
 dialog{width:min(900px,94vw);max-height:86vh;border:2px solid var(--ink);border-radius:4px;background:var(--snow);color:var(--ink);padding:22px 26px}

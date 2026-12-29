@@ -69,7 +69,7 @@ def run(x):
   },
   {
     id: "state", name: "state and copies",
-    job: "Treat the objects the change touches as things with a life: change every public attribute and option after creation, then use, copy, deep copy, pickle, print, compare, hash or reuse them, and look at every public attribute afterwards. Call things twice. Check that arguments and shared objects are left alone.",
+    job: "Treat the objects the change touches as things with a life: change every public attribute and option after creation, then use, copy, deep copy, pickle, print, compare, hash or reuse them, and look at every public attribute afterwards. Do the same with the objects it holds: set a public attribute of a part (thing.part.option = value) and see whether it survives. Call things twice. Check that arguments and shared objects are left alone.",
     example: `import copy, pickle
 from shapes import Rule
 

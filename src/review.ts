@@ -14,7 +14,7 @@ import { countVotes, describeClaims, describeInputs, fitSchema, judgeSchema, nam
 import { Ravens, type TraceParent } from "./ravens.ts";
 import { headlineOf, markdown, type Evidence, type PromiseResult, type Report, type Surprise, type Wording } from "./report.ts";
 import { writeWhole, type ReviewFolder } from "./steps.ts";
-import { EFFECTS, Swarm, effectOf, pick, type Difference, type Flight as Flight_, type Outcome, type Trial } from "./swarm.ts";
+import { EFFECTS, Swarm, effectOf, kindsOf, pick, type Difference, type Flight as Flight_, type Outcome, type Trial } from "./swarm.ts";
 import type { WordingChecker } from "./wording.ts";
 
 interface Flight { trials: Trial[]; reports: TrialReport[] }
@@ -262,12 +262,15 @@ export async function runReview(folder: ReviewFolder, options: ReviewOptions): P
         const reached = new Set([...context.outside, ...reports.flatMap((one) => one.reached)]);
         const unreached = comparison.places.filter((_, index) => !reached.has(index)).map((place) => `${place.path}:${place.new[1] > 0 ? place.new[0] : `${place.old[0]} (removed)`}`);
         const inputs = reports.reduce((sum, { marks }) => sum + marks.length, 0);
+        const settled = have<Difference[]>("settle");
+        const skipped = Math.max(0, kindsOf(reports.flatMap((one) => one.differences)).size - pickedKinds(reports));
         const lost = reports.filter(({ problem }) => /ModuleNotFoundError|No module named/.test(problem ?? "")).length;
         return {
           title: start.title, ...(start.pull ? { pull: start.pull } : {}), baseSha: start.baseSha, headSha: start.headSha,
-          ...headlineOf(promises, surprises, inputs, unreached.length), promises, surprises,
+          ...headlineOf(promises, surprises, inputs, unreached.length + skipped), promises, surprises,
           minor: sorted.minor.map(({ id, plain, evidence }) => ({ id, title: plain, x: evidence.x })),
-          counts: { inputs, trials: trials.length, differences: reports.reduce((sum, one) => sum + one.differences.length, 0), confirmed: have<Difference[]>("settle").length },
+          skipped,
+          counts: { inputs, changed: reports.reduce((sum, { marks }) => sum + [...marks].filter((mark) => mark !== "." && mark !== LETTERS.message && mark !== LETTERS.rounding).length, 0), trials: trials.length, differences: reports.reduce((sum, one) => sum + one.differences.length, 0), confirmed: settled.length },
           unreached, ...(comparison.note && lost > trials.length * 0.2 ? { note: comparison.note } : {}), models: { ...(provider.answered ?? {}) },
         };
       });
@@ -339,6 +342,9 @@ function failureOf(output: unknown): string {
   const error = (output as { error?: unknown } | undefined)?.error;
   return typeof error === "string" ? error : ((error as { message?: string } | undefined)?.message ?? "The review stopped");
 }
+
+/** How many kinds of difference got a place among the ones that were looked at. */
+const pickedKinds = (reports: TrialReport[]) => kindsOf(pick(reports.flatMap((one) => one.differences))).size;
 
 export interface Finding { id: number; /** A title that code wrote. */ plain: string; inner: boolean; evidence: Evidence; difference: Difference }
 export interface Evidenced { kept: { claim: number; evidence: Evidence; difference: Difference }[]; findings: Finding[] }

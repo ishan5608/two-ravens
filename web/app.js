@@ -37,10 +37,12 @@ function happen(event, live) {
   switch (event.type) {
     case "worker":
       state.dead = false;
+      state.lastPid = event.pid;
+      for (const step of event.kept) state.steps.set(step, "kept");
       if (event.resumed && live) say(`Going on where it stopped: ${count(event.kept.length, "finished step")} read back from disk.`);
       break;
     case "say": if (live) say(event.text); break;
-    case "context": if (!state.report) say("Seven agents are writing trials, each with its own way to break the change."); state.birds = state.birds.map((bird, i) => (i < 7 && bird === "perch" ? "away" : bird)); break;
+    case "context": if (!state.report && state.trials.size === 0) say("Seven agents are writing trials, each with its own way to break the change."); state.birds = state.birds.map((bird, i) => (i < 7 && bird === "perch" ? "away" : bird)); break;
     case "bird": { const track = TRACKS.findIndex(([id]) => id === event.bird); if (state.birds[track] !== "home") state.birds[track] = "back"; break; }
     case "promises": state.birds[6] = state.birds[6] === "home" ? "home" : "back"; state.claims = event.claims; promises(); break;
     case "trials":
@@ -79,6 +81,8 @@ function numbers() {
 
 function steps() {
   $("rest").hidden = state.steps.size === 0;
+  const kinds = new Set(state.steps.values());
+  $("stepnote").hidden = !kinds.has("kept");
   $("steps").replaceChildren(...Object.entries(STEPS).filter(([id]) => state.steps.has(id) && state.steps.get(id) !== "started").map(([id, name]) => el("li", { className: state.steps.get(id), textContent: name })));
 }
 
@@ -88,7 +92,7 @@ function plug() {
   document.body.classList.toggle("dead", Boolean(killed));
   $("plug").hidden = !state.pid || Boolean(state.report);
   $("again").hidden = !(killed && !state.pid) || Boolean(replaying);
-  $("process").textContent = state.report ? "" : state.pid ? `Process ${state.pid} is working` : killed ? (state.failed && !state.killed ? `Stopped: ${state.failed}` : `Process ${state.lastPid ?? ""} is gone. ${count(saved, "finished step")} safe on disk.`) : "";
+  $("process").textContent = state.report ? "" : state.pid ? `Process ${state.pid} is working` : killed ? (state.failed && !state.killed ? `Stopped: ${state.failed}` : `${state.lastPid ? `Process ${state.lastPid}` : "The process"} is gone. ${count(saved, "finished step")} safe on disk.`) : "";
   if (killed && !state.failed) say("The plug is out.");
 }
 
@@ -131,12 +135,13 @@ function place() {
 
 /** A bird's footprint, walking to the right. */
 function foot(x, y, size) {
-  paint.moveTo(x - size * 0.75, y);
-  paint.lineTo(x + size, y);
-  paint.moveTo(x, y);
-  paint.lineTo(x + size * 0.72, y - size * 0.72);
-  paint.moveTo(x, y);
-  paint.lineTo(x + size * 0.72, y + size * 0.72);
+  // Three long toes to the front and a short one at the back, as ravens have them.
+  paint.moveTo(x - size * 0.85, y);
+  paint.lineTo(x + size * 1.15, y);
+  paint.moveTo(x - size * 0.35, y);
+  paint.lineTo(x + size * 0.85, y - size * 0.8);
+  paint.moveTo(x - size * 0.35, y);
+  paint.lineTo(x + size * 0.85, y + size * 0.8);
 }
 
 const where = (track, n) => ({ x: layout.left + Math.floor(n / LINES) * layout.cell + (n % 2) * layout.cell * 0.3, y: layout.top + track * layout.row + layout.row / 2 + ((n % LINES) - (LINES - 1) / 2) * GAP });
@@ -223,7 +228,7 @@ function look(track, only) {
 }
 
 // ---------- what was found ----------
-const sides = ({ old, new: now }) => { const list = el("dl", { className: "sides" }); list.append(el("dt", { textContent: "before" }), el("dd", { textContent: old }), el("dt", { textContent: "after" }), el("dd", { className: "now", textContent: now })); return list; };
+const sides = ({ x, old, new: now }, input = false) => { const list = el("dl", { className: "sides" }); if (input) list.append(el("dt", { textContent: "input" }), el("dd", { textContent: x })); list.append(el("dt", { textContent: "before" }), el("dd", { textContent: old }), el("dt", { textContent: "after" }), el("dd", { className: "now", textContent: now })); return list; };
 const STAMP = { kept: "Shown", broken: "Not true", "not shown": "Not shown", "not tested": "Can't be run" };
 
 function promises() {
@@ -233,13 +238,13 @@ function promises() {
     el("blockquote", { textContent: `“${claim.quote}”` }),
     claim.verdict ? el("span", { className: "stamp", textContent: claim.kind === "keeps" && claim.verdict === "kept" ? "Nothing speaks against it" : STAMP[claim.verdict] }) : el("span", { className: "stamp", textContent: "Being tested" }),
     claim.why && claim.verdict !== "not tested" ? el("p", { className: "why", textContent: claim.why }) : null,
-    claim.evidence && claim.kind === "changes" ? sides(claim.evidence) : null,
+    claim.evidence && claim.kind === "changes" ? sides(claim.evidence, true) : null,
   )) : [el("li", {}, "It promises nothing about behaviour.")]));
   if (!state.report) $("surprises").replaceChildren(el("p", { className: "nothing", textContent: "Still looking." }));
 }
 
 function report() {
-  const { headline, mood, surprises, minor, unreached, counts, note, baseSha, headSha } = state.report;
+  const { headline, mood, surprises, minor, unreached, skipped, counts, note, baseSha, headSha } = state.report;
   $("headline").textContent = headline;
   document.body.classList.toggle("bad", mood === "bad");
   say("");
@@ -255,13 +260,14 @@ function report() {
       el("pre", { textContent: evidence.script }),
       el("p", { className: "checked", textContent: [evidence.checked ? "This script ran on both versions and printed exactly this." : `Shown by the input ${evidence.x.slice(0, 160)}.`, evidence.also?.length > 0 ? `Also for ${evidence.also.slice(0, 2).map((one) => one.replace(/\s+/g, " ").slice(0, 70)).join(" and ")}.` : evidence.count > 1 ? `${evidence.count} inputs of this trial show it.` : "", wording === "supported" ? "Future AGI checked the title against the results." : wording === "replaced" ? "The agent's own title didn't match the results, so code wrote this one." : ""].filter(Boolean).join(" ") }),
       replaying || state.decided ? null : options, replaying || state.decided ? null : reason);
-  }) : [el("p", { className: "nothing", textContent: `Nothing. ${count(counts.inputs, "input")} gave the same result on both versions${minor.length > 0 ? ", apart from the small things below" : ""}.` })]));
+  }) : [el("p", { className: "nothing", textContent: `Nothing that ${count(counts.inputs, "input")} could find. ${counts.changed > 0 ? `${counts.changed.toLocaleString("en")} gave a different result, and the kinds of difference among them fit what it promises${minor.length > 0 ? " or are small" : ""}.` : "Every one of them gave the same result on both versions."}` })]));
   $("decide").hidden = surprises.length === 0 || Boolean(state.decided) || Boolean(replaying);
   choices();
   $("more").replaceChildren(...[
     minor.length > 0 ? el("h2", { textContent: "Small or unusual" }) : null,
     minor.length > 0 ? el("ul", {}, ...minor.map(({ title }) => el("li", { textContent: title }))) : null,
     unreached.length > 0 ? el("p", { textContent: `Not checked, because no input ran it: ${unreached.join(", ")}.` }) : null,
+    skipped > 0 ? el("p", { textContent: `${count(skipped, "more kind")} of difference seen but not looked at closely, because there were too many.` }) : null,
     note ? el("p", { textContent: note }) : null,
     el("p", { textContent: `Old version ${baseSha.slice(0, 7)}, new version ${headSha.slice(0, 7)}. This covers what was tried. It can't prove that nothing else changed.` }),
   ].filter(Boolean));
@@ -307,7 +313,7 @@ function open(id) {
   redraw();
   history.replaceState(null, "", `?review=${id}`);
   source = new EventSource(`api/reviews/${id}/events`);
-  source.addEventListener("start", (message) => { fresh(); begin(JSON.parse(message.data)); });
+  source.addEventListener("start", (message) => { fresh(); begin(JSON.parse(message.data)); $("past").value = state.start.id; });
   source.addEventListener("process", (message) => {
     const { pid, waiting } = JSON.parse(message.data);
     if (pid) Object.assign(state, { lastPid: pid, dead: false, failed: undefined });
@@ -334,6 +340,12 @@ async function replay(name) {
       // Real order and real pace, but long waits for a model are cut short.
       const gap = i === 0 ? 0 : Math.min(1200, event.t - events[i - 1].t);
       if (gap > 15) await new Promise((resolve) => setTimeout(resolve, gap));
+      if (event.type === "worker" && event.resumed) {
+        // The moment the plug was pulled left no event of its own.
+        Object.assign(state, { pid: undefined, pidSeen: true, killed: true });
+        plug();
+        await new Promise((resolve) => setTimeout(resolve, 2800));
+      }
       if (event.type === "worker") Object.assign(state, { pid: event.pid, lastPid: event.pid, pidSeen: true });
       happen(event, true);
       redraw();

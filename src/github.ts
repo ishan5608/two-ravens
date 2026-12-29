@@ -9,7 +9,7 @@ export function parsePullRequest(text: string): PullRequest | undefined {
   return match && !/^\.+$/.test(match[2]) ? { owner: match[1], repo: match[2], number: Number(match[3]) } : undefined;
 }
 
-async function api(path: string): Promise<any> {
+export async function api(path: string): Promise<any> {
   const token = process.env.GITHUB_TOKEN;
   const response = await fetch(`https://api.github.com/${path}`, {
     headers: { accept: "application/vnd.github+json", "user-agent": "two-ravens", ...(token ? { authorization: `Bearer ${token}` } : {}) },

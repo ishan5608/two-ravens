@@ -50,14 +50,17 @@ export interface Report {
   surprises: Surprise[];
   /** Differences only for inputs nobody should pass, or in the wording of messages. */
   minor: { id: number; title: string; x: string }[];
-  counts: { inputs: number; trials: number; differences: number; confirmed: number };
+  counts: { inputs: number; /** Inputs with another result, apart from wording. */ changed: number; trials: number; differences: number; confirmed: number };
+  /** Kinds of difference that nobody looked at closely, because there were too many. */
+  skipped: number;
   /** Changed code that no input ran. The review says nothing about it. */
   unreached: string[];
   note?: string;
   models: Record<string, number>;
 }
 
-export function headlineOf(promises: PromiseResult[], surprises: Surprise[], inputs: number, unreached: number): { headline: string; mood: Report["mood"] } {
+/** Says what was found, never more: trying many inputs can't prove that nothing else changed. */
+export function headlineOf(promises: PromiseResult[], surprises: Surprise[], inputs: number, open_: number): { headline: string; mood: Report["mood"] } {
   const open = surprises.filter(({ decision }) => !decision);
   const loud = open.filter(({ matters }) => matters !== "low");
   const broken = promises.filter(({ verdict }) => verdict === "broken");
@@ -67,8 +70,8 @@ export function headlineOf(promises: PromiseResult[], surprises: Surprise[], inp
   if (inputs === 0) return { headline: "No input could run this change, so there is nothing to say about it.", mood: "open" };
   if (loud.length > 0) return { headline: `${kept.length > 0 && broken.length === 0 ? "Does what it says, but also changes" : "Changes"} ${things(loud.length)} it doesn't mention.`, mood: "bad" };
   if (broken.length > 0) return { headline: "Doesn't do what it says.", mood: "bad" };
-  const rest = open.length > 0 ? `Only ${open.length === 1 ? "a small change" : "small changes"} beyond that.` : `Nothing else changed in ${inputs.toLocaleString("en")} inputs.`;
-  if (testable.length === 0) return { headline: open.length > 0 ? `Only ${open.length === 1 ? "a small change" : "small changes"} in ${inputs.toLocaleString("en")} inputs.` : `No change for callers in ${inputs.toLocaleString("en")} inputs.`, mood: unreached > 0 ? "open" : "good" };
+  const rest = open.length > 0 ? `Only ${open.length === 1 ? "a small change" : "small changes"} beyond that.` : `Nothing else found in ${inputs.toLocaleString("en")} inputs.`;
+  if (testable.length === 0) return { headline: open.length > 0 ? `Only ${open.length === 1 ? "a small change" : "small changes"} in ${inputs.toLocaleString("en")} inputs.` : `Found no change for callers in ${inputs.toLocaleString("en")} inputs.`, mood: open_ > 0 ? "open" : "good" };
   if (kept.length === 0) return { headline: `Couldn't show what it promises. ${rest}`, mood: "open" };
   return { headline: `Does what it says. ${rest}`, mood: "good" };
 }
@@ -93,7 +96,7 @@ export function markdown(report: Report, only?: { surprises: number[] }): string
   const note = ({ wording }: { wording?: Wording }) => (wording === "unchecked" ? " _This sentence could not be checked against the evidence._" : "");
   const parts = [`# Two Ravens: ${only ? "" : inline(report.title)}`.trim(), `**${report.headline}**`];
   if (report.promises.length > 0) {
-    parts.push(`## What it promises\n\n${report.promises.map(({ quote, verdict, why, evidence, kind }) => `- ${VERDICT[verdict]}: “${inline(quote)}”${why && verdict !== "not tested" ? `. ${inline(why)}` : ""}${evidence && verdict !== "not shown" && kind === "changes" ? `\n  - before: \`${evidence.old.replaceAll("`", "'").replace(/\s+/g, " ").slice(0, 160)}\`\n  - after: \`${evidence.new.replaceAll("`", "'").replace(/\s+/g, " ").slice(0, 160)}\`` : ""}`).join("\n")}`);
+    parts.push(`## What it promises\n\n${report.promises.map(({ quote, verdict, why, evidence, kind }) => `- ${VERDICT[verdict]}: “${inline(quote)}”${why && verdict !== "not tested" ? `. ${inline(why)}` : ""}${evidence && verdict !== "not shown" && kind === "changes" ? `\n  - input: \`${evidence.x.replaceAll("`", "'").replace(/\s+/g, " ").slice(0, 160)}\`\n  - before: \`${evidence.old.replaceAll("`", "'").replace(/\s+/g, " ").slice(0, 160)}\`\n  - after: \`${evidence.new.replaceAll("`", "'").replace(/\s+/g, " ").slice(0, 160)}\`` : ""}`).join("\n")}`);
   }
   const open = surprises.filter(({ decision }) => !decision);
   if (open.length > 0) parts.push("## What it doesn't mention", ...open.map((surprise) => `### ${inline(surprise.title)}\n\n${surprise.why ? `${inline(surprise.why)}${note(surprise)}\n\n` : ""}${proof(surprise.evidence)}`));
@@ -102,6 +105,7 @@ export function markdown(report: Report, only?: { surprises: number[] }): string
   if (decided.length > 0) parts.push("## Covered by your earlier decisions", ...decided.map((surprise) => `### ${inline(surprise.title)}\n\nThe decision: ${inline(surprise.decision!)}\n\n${proof(surprise.evidence)}`));
   if (!only && report.minor.length > 0) parts.push(`<details><summary>${report.minor.length === 1 ? "1 small or unusual difference" : `${report.minor.length} small or unusual differences`}</summary>\n\n${report.minor.map(({ title }) => `- ${inline(title)}`).join("\n")}\n\n</details>`);
   if (report.unreached.length > 0) parts.push(`Not checked, because no input ran it: ${report.unreached.map((place) => `\`${place}\``).join(", ")}.`);
+  if (report.skipped > 0) parts.push(`${report.skipped === 1 ? "One more kind of difference was" : `${report.skipped} more kinds of difference were`} seen but not looked at closely, because there were too many.`);
   if (report.note) parts.push(`Note: ${report.note}`);
   parts.push(`<sub>${report.counts.inputs.toLocaleString("en")} inputs ran on the old version (${report.baseSha.slice(0, 7)}) and the new one (${report.headSha.slice(0, 7)}). This covers what was tried, and doesn't prove that nothing else changed.</sub>`);
   return `${parts.join("\n\n")}\n`;

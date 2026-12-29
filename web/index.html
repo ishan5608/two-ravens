@@ -46,6 +46,7 @@
   <section id="snow">
     <canvas id="field" aria-label="One footprint for every input that ran on both versions. Red ones gave a different result."></canvas>
     <ol id="birds"></ol>
+    <p id="legend">One footprint is one input that ran on the old and on the new version. <b>Red</b>: the two gave different results.</p>
     <p id="tip" role="status" hidden></p>
   </section>
 
@@ -71,6 +72,7 @@
     <div>
       <h2>Safe on disk</h2>
       <ol id="steps"></ol>
+      <p id="stepnote" hidden>Filled: read back from disk after the stop, not done again.</p>
     </div>
   </section>
 </main>

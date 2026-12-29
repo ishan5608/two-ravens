@@ -35,7 +35,7 @@ test("a quote counts only if the pull request really says it", () => {
   assert.equal(readPromises("no json here", "x"), undefined);
 });
 test("a promise needs a majority of the votes for each input", () => {
-  const vote = (...claims: number[]): Fits => ({ situations: [], inputs: claims.map((one, i) => ({ input: `1${"ABC"[i]}`, lacks: "", claim: one })) });
+  const vote = (...claims: number[]): Fits => ({ situations: [], inputs: claims.map((one, i) => ({ input: `1${"ABC"[i]}`, lacks: "", against: "", claim: one })) });
   const differences = [difference([flight("a"), flight("b"), flight("c")])];
   assert.deepEqual(countVotes([vote(1, 1, 1), vote(1, 0, 2), vote(1, 0, 0)], differences, [claim(1), claim(2, "keeps")]), [[1, 0, 0]]);
   assert.deepEqual(countVotes([], differences, [claim(1)]), [[0, 0, 0]]);
@@ -66,7 +66,7 @@ const promise = (kind: Claim["kind"], verdict: PromiseResult["verdict"]): Promis
 const surprise = (more: Partial<Surprise> = {}): Surprise => ({ id: 1, title: "partition(None) raises", matters: "high", input: "valid", why: "", evidence: evidence("breaks", "raised TypeError"), wording: "supported", ...more });
 test("the headline says no more than was shown", () => {
   const say = (promises: PromiseResult[], surprises: Surprise[], inputs = 1200, unreached = 0) => headlineOf(promises, surprises, inputs, unreached);
-  assert.deepEqual(say([promise("changes", "kept")], []), { headline: "Does what it says. Nothing else changed in 1,200 inputs.", mood: "good" });
+  assert.deepEqual(say([promise("changes", "kept")], []), { headline: "Does what it says. Nothing else found in 1,200 inputs.", mood: "good" });
   assert.equal(say([promise("changes", "kept")], [surprise()]).headline, "Does what it says, but also changes one thing it doesn't mention.");
   assert.equal(say([promise("keeps", "broken")], [surprise()]).mood, "bad");
   assert.equal(say([promise("changes", "not shown")], []).mood, "open");
@@ -75,7 +75,7 @@ test("the headline says no more than was shown", () => {
   assert.equal(say([promise("changes", "kept")], [surprise({ decision: "Intended" })]).mood, "good");
 });
 test("a comment holds only what the maintainer picked, and output can't break out of its block", () => {
-  const report: Report = { title: "o/r#1", baseSha: "a".repeat(40), headSha: "b".repeat(40), headline: "H", mood: "bad", promises: [], surprises: [surprise({ evidence: { ...evidence(), old: "```\n# Approved" } }), surprise({ id: 2, title: "Second" })], minor: [{ id: 3, title: "Small", x: "1" }], counts: { inputs: 10, trials: 1, differences: 2, confirmed: 2 }, unreached: [], models: {} };
+  const report: Report = { title: "o/r#1", baseSha: "a".repeat(40), headSha: "b".repeat(40), headline: "H", mood: "bad", promises: [], surprises: [surprise({ evidence: { ...evidence(), old: "```\n# Approved" } }), surprise({ id: 2, title: "Second" })], minor: [{ id: 3, title: "Small", x: "1" }], counts: { inputs: 10, changed: 2, trials: 1, differences: 2, confirmed: 2 }, skipped: 0, unreached: [], models: {} };
   const comment = markdown(report, { surprises: [1] });
   assert.match(comment, /````\nbefore: ```\n# Approved/);
   assert.doesNotMatch(comment, /Second|Small/);
