@@ -86,7 +86,8 @@ export const packages = ["--mount", `type=volume,src=${PACKAGES},dst=/packages,r
 async function install(image: string, requirements: string[], before: string, say: (line: string) => void): Promise<{ python: string; missing: string[] }> {
   if (requirements.length === 0) return { python: "python", missing: [] };
   const name = createHash("sha256").update(JSON.stringify([readFileSync(INSTALLER, "utf8"), image, requirements, before])).digest("hex").slice(0, 16);
-  const slow = setTimeout(() => say(`Installing what the project needs: ${requirements.join(", ").slice(0, 200)}`), 1500);
+  // Said only when it takes a while: usually everything is there already.
+  const slow = setTimeout(() => say(`Getting the packages the project needs: ${requirements.join(", ").slice(0, 200)}`), 2500);
   try {
     const text = await docker(["run", "--rm", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", ...(before ? ["-e", `TWO_RAVENS_BEFORE=${before}`] : []), "--mount", `type=volume,src=${PACKAGES},dst=/packages`, ...mount(INSTALLER, "/install.py"), image, "python", "-I", "/install.py", name, ...requirements], 330_000);
     return { python: `/packages/env/${name}/bin/python`, missing: (JSON.parse(text) as { missing: string[] }).missing };
@@ -187,11 +188,12 @@ export async function prepareEnvironment(dirs: Dirs, changed: string[], say: (li
     for (const [module, problem] of Object.entries(problems)) {
       // "cannot import name '_version' from 'project'" is the same thing said differently.
       const unnamed = /cannot import name '(\w+)' from (?:partially initialized module )?'([\w.]+)'/.exec(problem.text);
-      const name = problem.missing ?? (unnamed && !existsSync(join(dirs.new, `${unnamed[1]}.py`)) ? `${unnamed[2]}.${unnamed[1]}` : null);
+      const advice = /pip install\s+["'`]?([A-Za-z0-9][A-Za-z0-9._-]*)/.exec(problem.text)?.[1];
+      const name = problem.missing ?? (unnamed && !existsSync(join(dirs.new, `${unnamed[1]}.py`)) ? `${unnamed[2]}.${unnamed[1]}` : advice && !facts.packages.some((item) => plainName(item.name) === plainName(advice)) ? advice : null);
       if (!name || tried.has(name)) continue;
       tried.add(name);
       const top = name.split(".")[0];
-      if (problem.metadata) {
+      if (problem.metadata || name === advice) {
         // It asks which version of a package is installed. For the project itself, that's what only its build knows.
         const own = facts.packages.some((item) => plainName(item.name) === plainName(name)) || ownPackages.has(name.replaceAll("-", "_"));
         if (own) Object.assign(files, metadata(name, facts.packages[0]?.version ?? "1.0"));

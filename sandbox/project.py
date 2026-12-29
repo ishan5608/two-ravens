@@ -188,10 +188,13 @@ def root_of(path, project, where):
     for name in [*where, "src", "lib", "python"]:
         if inside.startswith(name + "/") and not os.path.isfile(os.path.join(NEW, project, name, "__init__.py")):
             return os.path.normpath(os.path.join(project, name))
-    folder, package = os.path.dirname(path), False
-    while folder and folder != project and any(os.path.isfile(os.path.join(root, folder, "__init__.py")) for root in (NEW, OLD)):
-        folder, package = os.path.dirname(folder), True
-    return folder if package else project
+    # The highest package above the file counts: there can be folders without __init__.py in between.
+    folder, root = os.path.dirname(path), None
+    while folder and folder != project:
+        if any(os.path.isfile(os.path.join(side, folder, "__init__.py")) for side in (NEW, OLD)):
+            root = os.path.dirname(folder)
+        folder = os.path.dirname(folder)
+    return project if root is None else root
 
 
 changed = sys.argv[1:]

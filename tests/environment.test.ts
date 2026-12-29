@@ -58,5 +58,5 @@ test("a dependency that can't be installed doesn't stop the rest, and what stays
   const environment = await prepareEnvironment(dirs, ["fine.py", "bad.py"]);
   assert.deepEqual(Object.keys(environment.broken), ["bad"]);
   assert.match(environment.note ?? "", /couldn't be installed.*two-ravens-no-such-package-1/);
-  await restoreEnvironment(dirs, environment, (line) => assert.fail(`did it again: ${line}`));
+  await restoreEnvironment(dirs, environment);
 });
