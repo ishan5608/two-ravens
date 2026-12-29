@@ -59,11 +59,15 @@ It's one [Omega](https://github.com/future-agi) workflow. Agents propose, code d
 
 Every mark is one input that ran on both versions: short and grey for the same result, tall for a different one. Red marks
 belong to a finding, gold ones to a promise. Tall grey ones differ too, but they are small, or don't clearly belong to one
-finding or promise, so the screen doesn't guess. Point at a mark to see where it came from, and click to open it.
+finding or promise, so the screen doesn't guess. Point at a mark and a lens enlarges it, while Huginn says what was tried
+there. A click opens it.
 
 Everything works by keyboard: `C` comment, `I` intended, `S` skip, `U` undo, `1` to `9` open a finding, `T` light or dark, `?`
-shows them all. You can edit your part of the comment before it's
-posted. Decisions are sent once, after the last one, and only after five seconds in which `U` takes them back.
+shows them all. You can edit your part of the comment before it's posted. Decisions are sent once, after the last one, and
+only after five seconds in which `U` takes them back.
+
+The controls float on glass and the evidence lies on plain cards, after Apple's Liquid Glass. Chrome and Edge also bend what
+lies behind the glass. Other browsers only blur it.
 
 ## Why it can't bluff
 
@@ -128,4 +132,4 @@ project for another hackathon (December 17 to 23, 2026).
 - [twinrun](https://github.com/lakshanmuruganandam/twinrun) compares two versions of Python functions on generated inputs,
   without a model. [CounterProof](https://github.com/hippoley/CounterProof) checks claims about a pull request by replaying evidence.
 
-Fonts: Jacquard 24 and JetBrains Mono, both under the [SIL Open Font License](web/fonts/OFL.txt). The pixel ravens are our own.
+Fonts: Schibsted Grotesk and JetBrains Mono, both under the [SIL Open Font License](web/fonts/OFL.txt). The pixel ravens are our own.

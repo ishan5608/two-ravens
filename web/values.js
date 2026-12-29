@@ -96,3 +96,25 @@ export function callsOf(script = "") {
   if (!returned || !flat(steps) || steps.filter((line) => line.startsWith("return ")).length > 1) return [last];
   return end([`${/\((\w+)\)/.exec(lines[start])[1]} = ${given}`, ...steps.slice(0, -1)], itemsOf(returned) ? returned : `(${returned})`.replace(/^\(([^,]*)\)$/, "$1"));
 }
+
+/**
+ * A value with the part that the other version has differently: what comes before it, the part itself, and what comes after.
+ * A long value is cut around that part, unless `whole` is asked for.
+ */
+export function partsOf(text, other, whole = false) {
+  let from = 0;
+  let after = 0;
+  if (other !== undefined && other !== text) {
+    const most = Math.min(text.length, other.length);
+    while (from < most && text[from] === other[from]) from++;
+    while (after < most - from && text.at(-1 - after) === other.at(-1 - after)) after++;
+  }
+  // With almost nothing in common, all of it is different.
+  const apart = from + after > 2 && text !== other;
+  const [start, end] = apart ? [from, text.length - after] : [0, 0];
+  const cut = !whole && text.length > 260;
+  const first = cut && start > 150 ? start - 60 : 0;
+  const last = cut ? first + 200 : text.length;
+  const piece = (a, b) => text.slice(Math.max(first, a), Math.max(Math.max(first, a), Math.min(last, b)));
+  return { before: (first > 0 ? "…" : "") + piece(0, start), middle: piece(start, end), after: piece(end, text.length) + (last < text.length ? "…" : ""), cut: text.length > 260 };
+}

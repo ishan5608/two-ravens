@@ -5,7 +5,7 @@ import { markdown, type Evidence, type Report } from "../src/report.ts";
 // The page is plain JavaScript without a build step, so the browser and this test load the same files.
 const load = (name: string) => import(new URL(`../web/${name}.js`, import.meta.url).href) as Promise<any>;
 const { isDifferent, layout, markAt, marksOf, ownersFrom, ownersOf, pathOf, searchOf } = await load("marks");
-const { callsOf, itemsOf, rowsOf } = await load("values");
+const { callsOf, itemsOf, partsOf, rowsOf } = await load("values");
 const { commentOf, sectionOf } = await load("comment");
 
 const evidence = (more: Partial<Evidence> = {}): Evidence => ({ effect: "breaks", count: 3, x: "(None, 1)", old: "0", new: "raised TypeError: no", script: "from shapes import area\nprint(area(None, 1))", checked: true, also: ["(None, 2)", "`x`\n1"], ...more });
@@ -56,6 +56,11 @@ test("ten thousand marks fit into every width, and each is found under the point
       assert.ok(Math.max(...place.Y) < place.height, `${width} ${live}`);
       for (const i of [0, 777, marks.n - 1]) assert.equal(markAt(place, place.X[i] + 1, place.Y[i]), i);
       assert.equal(pathOf(marks, place, true, (i: number) => marks.letters[i] === "v").split("M").length - 1, marks.n / 2);
+      // The lens draws only what lies under it, and always the mark in its middle.
+      const [x, y] = [place.X[777], place.Y[777]];
+      const drawn = pathOf(marks, place, false, () => true, { left: x - 20, right: x + 20, top: y - 15, bottom: y + 15 }).split("M").length - 1;
+      assert.ok(drawn > 5 && drawn < 90, `${drawn} marks under the lens`);
+      assert.equal(pathOf(marks, place, true, (i: number) => i === 777, { left: x, right: x, top: y - 1, bottom: y + 1 }).split("M").length - 1, 1);
     }
   }
   assert.equal(layout(marksOf(new Map()), 1360).height, 0);
@@ -72,8 +77,22 @@ test("takes printed results apart at their own commas", () => {
   assert.deepEqual(callsOf("import a\ndef run(x):\n    p, q = a.split(x)\n    return list(p), list(q)\n\nprint(run((None, 1)))"), ["x = (None, 1)", "p, q = a.split(x)"]);
   assert.deepEqual(callsOf("def run(x):\n    if x:\n        return 1\n    return 2\nprint(run(3))"), ["run(3)"]);
 });
+test("shows which part of a value is different", () => {
+  assert.deepEqual(partsOf("[0, 0]", "[0]"), { before: "[0", middle: ", 0", after: "]", cut: false });
+  assert.deepEqual(partsOf("[0]", "[0, 0]"), { before: "[0", middle: "", after: "]", cut: false });
+  assert.deepEqual(partsOf("True", "False"), { before: "", middle: "", after: "True", cut: false });
+  assert.deepEqual(partsOf("same", "same"), { before: "", middle: "", after: "same", cut: false });
+  assert.deepEqual(partsOf("alone", undefined), { before: "", middle: "", after: "alone", cut: false });
+  // A long value is cut around the difference, and nothing is left out when all of it is asked for.
+  const [old, now] = [`${"a".repeat(400)}1${"b".repeat(400)}`, `${"a".repeat(400)}2${"b".repeat(400)}`];
+  const short = partsOf(old, now);
+  assert.deepEqual([short.before.at(0), short.middle, short.after.at(-1), short.cut], ["…", "1", "…", true]);
+  assert.ok(`${short.before}${short.middle}${short.after}`.length < 210);
+  const whole = partsOf(old, now, true);
+  assert.equal(whole.before + whole.middle + whole.after, old);
+});
 test("the page has every place that its script looks for", () => {
   const page = readFileSync(new URL("../web/index.html", import.meta.url), "utf8");
   const code = readFileSync(new URL("../web/app.js", import.meta.url), "utf8");
-  for (const [, id] of code.matchAll(/\$\("([\w-]+)"\)/g)) assert.ok(page.includes(`id="${id}"`) || code.includes(`id: "${id}"`), id);
+  for (const [, id] of code.matchAll(/\$\("([\w-]+)"\)/g)) assert.ok(page.includes(`id="${id}"`) || code.includes(`id: "${id}"`) || code.includes(`id="${id}"`), id);
 });

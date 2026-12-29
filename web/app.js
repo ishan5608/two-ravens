@@ -1,8 +1,11 @@
 // The report page. It draws what the server says about a check: events that arrive live, or a recording of them.
 import { commentOf, sectionOf } from "./comment.js";
+import { FRAMES } from "./frames.js";
+import { bendingFilter, glass } from "./glass.js";
 import { EFFECT_OF, PROMISES, SEARCHES, foldName, isDifferent, layout, markAt, marksOf, ownersFrom, ownersOf, pathOf, searchOf, subjectOf } from "./marks.js";
-import { createRavens } from "./ravens.js";
-import { callsOf, rowsOf } from "./values.js";
+import { COLOURS, createRavens } from "./ravens.js";
+import { drawRidges } from "./ridges.js";
+import { callsOf, partsOf, rowsOf } from "./values.js";
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, props = {}, ...children) => {
@@ -15,36 +18,52 @@ const el = (tag, props = {}, ...children) => {
   node.append(...children.flat().filter((child) => child !== null && child !== undefined && child !== false));
   return node;
 };
+const drawn = (svg) => document.createRange().createContextualFragment(svg).firstChild;
+const icon = (name, more = "") => drawn(`<svg class="icon ${more}" aria-hidden="true"><use href="#${name}"/></svg>`);
 const fmt = (n) => n.toLocaleString("en-US");
 const count = (n, one, many = `${one}s`) => `${fmt(n)} ${n === 1 ? one : many}`;
 const cut = (text, length) => (text.length <= length ? text : `${text.slice(0, length)}…`);
 /** Long names may break after a dot or an underscore instead of anywhere. */
 const soft = (text) => text.split(/(?<=[._/])(?=\w)/).flatMap((part, i) => (i > 0 ? [el("wbr"), part] : [part]));
+/** The same, with its `code` set as code. */
+const rich = (text) => text.split(/`([^`]+)`/).flatMap((part, i) => (i % 2 ? [el("code", {}, soft(part))] : soft(part)));
 const oneLine = (text) => text.replace(/\s+/g, " ").trim();
 const sentence = (list) => (list.length < 2 ? list.join("") : `${list.slice(0, -1).join(", ")} and ${list.at(-1)}`);
+const capital = (text) => `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
+const curly = (text = "") => text.replaceAll("'", "’");
+const lessMotion = matchMedia("(prefers-reduced-motion: reduce)");
 
 const STEPS = {
   environment: "made to run", context: "code read", "huginn-values": "odd values", "huginn-removed": "removed lines", "huginn-sizes": "sizes", "huginn-state": "state", "huginn-mixes": "combinations", "huginn-texts": "text",
-  "muninn-reads": "text read", "muninn-promises": "promises", flight: "first flight", "huginn-closer": "closer look", "second-flight": "second flight", settle: "confirmed", "muninn-fit": "three votes", evidence: "scripts", "muninn-judge": "judged", report: "report",
+  "muninn-reads": "text read", "muninn-promises": "promises", flight: "first round", "huginn-closer": "closer look", "second-flight": "second round", settle: "confirmed", "muninn-fit": "three votes", evidence: "scripts", "muninn-judge": "judged", report: "report",
 };
+/** The same steps as a person would tell them. */
+const STAGES = [
+  { name: "Get both versions to run", steps: ["environment"] },
+  { name: "Read the code and the text", steps: ["context", "muninn-reads"] },
+  { name: "Write trials", steps: ["huginn-values", "huginn-removed", "huginn-sizes", "huginn-state", "huginn-mixes", "huginn-texts", "muninn-promises"] },
+  { name: "Run every input on both versions", steps: ["flight", "huginn-closer", "second-flight"] },
+  { name: "Run what differs again, to be sure", steps: ["settle", "muninn-fit", "evidence"] },
+  { name: "Hold each finding against its evidence", steps: ["muninn-judge", "report"] },
+];
 const KIND = {
   ".": "Same result in both versions", r: "The same, but rounded differently", m: "The same, but worded differently", b: "Breaks in the new version", h: "Never finishes in the new version", l: "Loses part of the result", v: "Gives a different result",
   a: "Has something more in the result", o: "Comes in a different order", s: "Comes in a different form", e: "Has a different side effect", t: "Raises a different error", w: "Works now, it raised an error before",
 };
-const PROMISE = { kept: "kept", broken: "not true", "not shown": "not shown" };
 const DECIDED = { comment: "in the comment", intended: "intended", skip: "skipped" };
-const KEYS = [["C", "", "Comment on the finding"], ["I", "", "Mark it as intended"], ["S", "", "Skip it"], ["U", "", "Undo"], ["J", "K", "Next or previous finding"], ["←", "→", "Move along its marks"], ["1", "9", "Open a finding or promise"], ["R", "", "Carry on, or check again"], ["T", "", "Light or dark"], ["/", "", "Type a pull request"], ["?", "", "Show or hide this list"]];
+const SIGN = { comment: "s-comment", intended: "s-yes", skip: "s-skip" };
+const KEYS = [["Comment on the finding", "C"], ["Mark it as intended", "I"], ["Skip it", "S"], ["Undo", "U"], ["Next or previous finding", "J", "K"], ["Along its marks", "←", "→"], ["Open a finding or promise", "1", "9"], ["Carry on, or check again", "R"], ["Light or dark", "T"], ["Type a pull request", "/"], ["This list", "?"]];
 const SECONDS = 5; // to undo before anything leaves this page
 
 const strip = $("strip");
-const ravens = createRavens({ strip, caption: $("caption") });
+const ravens = createRavens({ perch: $("perch"), caption: $("caption") });
 
 // ---------- everything about the check on screen ----------
 const blank = () => ({
-  start: undefined, trials: new Map(), back: new Map(), steps: new Map(), workers: [], log: [], claims: undefined, settled: [], report: undefined, decided: undefined, diff: "",
-  pid: undefined, caughtUp: false, expecting: 0, failed: undefined, rows: 5, follow: undefined, followAt: 0, huginn: undefined,
+  start: undefined, opening: false, trials: new Map(), back: new Map(), steps: new Map(), workers: [], log: [], claims: undefined, settled: [], report: undefined, decided: undefined, diff: "",
+  pid: undefined, caughtUp: false, expecting: 0, failed: undefined, rows: 10, follow: undefined, followAt: 0, huginn: undefined,
   marks: marksOf(new Map()), of: new Map(), place: undefined,
-  sel: undefined, cur: -1, hover: -1, peek: 0, seen: false, tab: "result", example: 0, whole: new Set(), writing: false,
+  sel: undefined, cur: -1, hover: -1, near: false, touch: false, peek: 0, seen: false, tab: "result", example: 0, whole: new Set(), writing: false,
   choices: new Map(), order: [], reasons: new Map(), drafts: new Map(), links: undefined, send: undefined, message: "", copied: "",
 });
 let S = blank();
@@ -52,7 +71,7 @@ let earlier = [];
 let replaying;
 
 function phase() {
-  if (!S.start) return "home";
+  if (!S.start) return S.opening ? "opening" : "home";
   if (S.report) return "done";
   if (S.pid || S.expecting > Date.now()) return "running";
   if (!S.caughtUp) return "opening";
@@ -79,19 +98,20 @@ function remember() {
 }
 
 // ---------- what the check reports ----------
-function note(key, left, right = "", seen = false) {
+function note(key, left, right = "") {
   const known = S.log.find((line) => line.key === key);
-  if (known) Object.assign(known, { left, right, seen });
-  else S.log.push({ key, left, right, seen });
+  if (known) Object.assign(known, { left, right });
+  else S.log.push({ key, left, right });
 }
+const noted = (kind) => S.log.filter(({ key }) => key.startsWith(kind));
 
 function happen(event) {
   switch (event.type) {
     case "worker":
       S.workers.push({ pid: event.pid, kept: event.kept.length });
       S.failed = undefined;
+      for (const [step, state] of S.steps) if (state === "started") S.steps.delete(step);
       for (const step of event.kept) S.steps.set(step, "kept");
-      if (event.resumed) note(`worker ${event.pid}`, `carried on as process ${event.pid}`, `${count(event.kept.length, "step")} read back from disk`, true);
       break;
     case "say": note(`say ${event.text}`, event.text); break;
     case "context": S.diff = event.diff ?? ""; break;
@@ -99,16 +119,14 @@ function happen(event) {
       const search = SEARCHES.findIndex(({ id }) => id === event.bird);
       S.back.set(search, event.trials.length);
       S.huginn = search;
-      note(event.bird, SEARCHES[search]?.name ?? event.angle, `${count(event.trials.length, "trial")} written`);
       break;
     }
-    case "promises": S.claims = event.claims; note("promises", "the pull request’s own words", count(event.claims.length, "claim")); break;
+    case "promises": S.claims = event.claims; break;
     case "trials": for (const { id, name, code } of event.trials) S.trials.set(id, { name, code, marks: "", examples: [] }); break;
     case "inputs": {
       const trial = S.trials.get(event.trial);
       if (!trial) break;
       trial.marks += event.marks;
-      say(event.trial, trial);
       const now = performance.now();
       if (searchOf(trial.name) !== PROMISES && (S.follow === event.trial || now - S.followAt > 500)) [S.follow, S.followAt] = [event.trial, now];
       break;
@@ -120,9 +138,9 @@ function happen(event) {
         S.trials.set(trial, { name: name ?? known?.name ?? "", code: code ?? known?.code ?? "", marks: marks ?? known?.marks ?? "", examples: differences ?? [], problem });
       }
       break;
-    case "confirmed": note("confirmed", "run again, to be sure", `${event.confirmed} of ${count(event.of, "kind")} of difference came back`, true); break;
+    case "confirmed": note("confirmed", "", `${event.confirmed} of ${count(event.of, "difference")} came back`); break;
     case "settled": S.settled = event.differences; break;
-    case "wording": note(`wording ${event.sentence}`, `a title that said too much: ${event.sentence}`, "code wrote another"); break;
+    case "wording": note(`wording ${event.sentence}`, event.sentence); break;
     case "step": S.steps.set(event.step, event.state === "started" ? S.steps.get(event.step) ?? "started" : event.state); break;
     case "failed": S.failed = event.text; if (S.send?.state === "sending") S.send = { state: "error", text: event.text }; break;
     case "report": Object.assign(S, { report: complete(event.report), links: event.links }); break;
@@ -133,10 +151,6 @@ function happen(event) {
 function complete(report) {
   const evidence = (one) => one && { count: 1, also: [], checked: false, script: "", ...one };
   return { minor: [], unreached: [], skipped: 0, ...report, surprises: report.surprises.map((one) => ({ ...one, evidence: evidence(one.evidence) })), promises: report.promises.map((one) => ({ ...one, evidence: evidence(one.evidence) })) };
-}
-function say(id, { name, marks }) {
-  const different = [...marks].filter(isDifferent).length;
-  note(`trial ${id}`, `${SEARCHES[searchOf(name)].name}: ${subjectOf(name)}`, different > 0 ? `${fmt(different)} of ${fmt(marks.length)} different` : `${fmt(marks.length)} the same`, different > 0);
 }
 
 // ---------- drawing ----------
@@ -156,6 +170,7 @@ const button = (label, k, onclick, more = {}) => {
 
 const dirty = new Set();
 let frame = 0;
+let scene; // the start page or a check
 /** data: new events. marks: other colours or places. view: other words. */
 function refresh(...what) {
   for (const one of what) dirty.add(one);
@@ -164,19 +179,38 @@ function refresh(...what) {
 function update() {
   frame = 0;
   const now = phase();
+  if (now === "opening") return; // what's on the page stays until the first events are here
+  const turned = scene !== (now === "home" ? "home" : "check");
+  const spots = turned && scene ? ravens.spot() : undefined;
+  if (turned) setTheScene(now);
   if (dirty.has("data")) derive(now);
-  if (dirty.has("data") || dirty.has("marks")) drawMarks();
+  if (dirty.has("data") || dirty.has("marks")) drawMarks(now);
   if (dirty.has("data") || dirty.has("marks") || dirty.has("view")) {
     drawHeader(now);
     drawLegend(now);
     drawLists(now);
     drawEvidence(now);
     drawDetails(now);
-    drawFooter(now);
+    drawDock(now);
   }
   drawHere(now);
+  if (spots) ravens.come(spots);
   dirty.clear();
   if (document.activeElement === document.body && document.hasFocus()) $("page").focus({ preventScroll: true });
+}
+
+/** From the start page to a check: the link field moves up into the bar, and the ravens fly to the marks. */
+function setTheScene(now) {
+  const first = scene === undefined;
+  scene = now === "home" ? "home" : "check";
+  const form = $("ask");
+  const from = form.getBoundingClientRect();
+  $("page").dataset.phase = now;
+  $(scene === "home" ? "ledge" : "bar").append(form);
+  (scene === "home" ? form : strip).append($("perch"));
+  const to = form.getBoundingClientRect();
+  if (!first && from.width > 0 && to.width > 0 && !lessMotion.matches) form.animate([{ transformOrigin: "0 0", transform: `translate(${from.left - to.left}px, ${from.top - to.top}px) scale(${from.width / to.width}, ${from.height / to.height})` }, { transformOrigin: "0 0", transform: "none" }], { duration: 560, easing: "cubic-bezier(.3,1.25,.4,1)" });
+  for (const one of dirty) if (one === "view" || one === "marks") dirty.add("data");
 }
 
 /** What follows from the events: which mark belongs where, and what is open first. */
@@ -208,19 +242,39 @@ function titleOf({ description, title }) {
 }
 function drawHeader(now) {
   const { start } = S;
-  $("check").textContent = now === "running" ? "Stop" : "Check it";
-  $("check").disabled = Boolean(replaying) || Boolean(S.starting);
-  $("theme").textContent = document.documentElement.className === "dark" ? "Light" : "Dark";
+  $("page").dataset.phase = now;
+  $("check").disabled = Boolean(S.starting);
+  fill($("check"), String(Boolean(S.starting)), () => [S.starting ? icon("s-busy", "spins") : "Check"]);
+  $("check").setAttribute("aria-label", S.starting ? "Downloading both versions" : "Check");
+  const dark = document.documentElement.className === "dark";
+  fill($("theme"), String(dark), () => [icon(dark ? "i-sun" : "i-moon")]);
+  for (const name of ["aria-label", "title"]) $("theme").setAttribute(name, dark ? "Light colours" : "Dark colours");
   document.title = start ? `${start.title}, Two Ravens` : "Two Ravens";
-  const [title = "", place = "", by = ""] = start ? [titleOf(start), start.pull ? `${start.pull.split("/").slice(3, 5).join("/")}, pull request ${pullNumber()}` : start.title, start.author ? ` by ${start.author}` : ""] : [];
-  fill($("where"), `${place}${by}`, () => (start?.pull ? [el("a", { href: start.pull, textContent: place }), by] : [place]));
-  $("where").hidden = !start;
-  $("title").textContent = start ? cut(title, 180) : "Coding agents write confident pull requests.";
-  $("title").parentElement.classList.toggle("long", title.length > 64);
-  $("verdict").textContent = {
-    home: "Does this one do what it says, and nothing else?", opening: "Opening the check.", running: "Looking for what it doesn’t mention.", failed: "The check couldn’t finish.",
-    stopped: S.marks.n > 0 ? `Stopped early, after ${count(S.marks.n, "input")}.` : "Stopped early, before the first input.", done: S.report?.headline.replaceAll("'", "’"),
+  $("hint").textContent = S.message || "For Python projects on GitHub. Nothing is posted without you.";
+  $("hint").className = S.message ? "" : "muted";
+  $("past").hidden = now === "home" || earlier.length === 0;
+  $("recent").hidden = earlier.length === 0;
+  fill($("recent-list"), JSON.stringify(earlier), () => earlier.slice(0, 8).map((one) => pastRow(one, "recent")));
+  fill($("earlier-list"), JSON.stringify([earlier, start?.id]), () => earlier.map((one) => pastRow(one, "earlier")));
+  if (!start) return;
+  $("title").textContent = cut(titleOf(start), 180);
+  const place = start.pull ? `${start.pull.split("/").slice(3, 5).join("/")} #${pullNumber()}` : start.title;
+  fill($("where"), `${place} ${start.author}`, () => [start.pull ? el("a", { href: start.pull, textContent: place }) : place, start.author ? ` by ${start.author}` : ""]);
+  const verdict = {
+    running: "Looking for what it doesn’t mention.", failed: pausedUntil() ? `Paused until ${pausedUntil()}.` : "The check couldn’t finish.",
+    stopped: S.marks.n > 0 ? `Stopped early, after ${count(S.marks.n, "input")}.` : "Stopped early, before the first input.", done: curly(S.report?.headline),
   }[now];
+  $("verdict").textContent = verdict;
+  $("verdict").classList.toggle("long", verdict.length > 72);
+}
+/** An earlier check, on the start page and in the panel. */
+function pastRow({ id, title, headline, running }, where) {
+  const [, day, hours, minutes] = /^(\d{4}-\d\d-\d\d)T(\d\d)-(\d\d)/.exec(id) ?? [];
+  const when = day ? new Date(`${day}T${hours}:${minutes}:00Z`).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "";
+  return button([el("b", {}, soft(title)), el("span", { textContent: when }), el("span", { textContent: running ? "Running now" : curly(headline) || "Stopped early" })], `${where} ${id}`, () => {
+    if ($("earlier").matches(":popover-open")) $("earlier").hidePopover();
+    show(id);
+  }, { className: "past", "aria-current": id === S.start?.id ? "true" : undefined });
 }
 
 function drawLegend(now) {
@@ -228,52 +282,78 @@ function drawLegend(now) {
   const sum = { same: 0, nearly: 0, kept: 0, red: 0, open: 0 };
   for (let i = 0; i < n; i++) sum[isDifferent(letters[i]) ? (owner[i] > 0 ? "red" : owner[i] < 0 ? "kept" : "open") : letters[i] === "." ? "same" : "nearly"]++;
   const all = S.report?.counts.inputs ?? n;
-  const sign = (kind) => {
-    const svg = `<svg width="16" height="12" aria-hidden="true"><path ${kind === "short" ? 'class="short" d="M2 5v4M6 3v4M10 5v4M14 3v4"' : `style="stroke:var(--${kind})" d="M2.5 1v10M6.5 1v10M10.5 1v10M14.5 1v10"`}/></svg>`;
-    return document.createRange().createContextualFragment(svg);
-  };
-  const line = (kind, number, text) => [sign(kind), el("div", { className: "n", textContent: fmt(number) }), el("div", { textContent: text })];
+  const part = (colour, number, text) => el("span", {}, el("i", { className: colour === "mark" && text.startsWith("the same") ? "short" : "", style: `--of:var(--${colour})` }), el("b", { textContent: fmt(number) }), ` ${text}`);
   const done = Boolean(S.report);
-  fill($("legend"), JSON.stringify([now, all, sum]), () => (all === 0 ? [] : [
-    el("div", { className: "all", textContent: done ? `${count(all, "input")}, each run on both versions` : `${count(all, "input")} so far, each run on both versions` }),
-    ...(n === 0 ? [] : [
-      ...line("short", sum.same + sum.nearly, sum.nearly > 0 ? `the same, ${fmt(sum.nearly)} of them nearly` : "the same"),
-      ...(done ? [...line("gold", sum.kept, "different, as promised"), ...line("red", sum.red, "different, not mentioned")] : []),
-      ...(sum.open > 0 || !done ? line("mark", sum.open, done ? "different, not sorted" : "different, not sorted yet") : []),
-    ]),
+  const trials = [...S.back.values()].reduce((one, more) => one + more, 0);
+  fill($("legend"), JSON.stringify([now, all, sum, n === 0 && trials]), () => (n === 0 ? [el("span", { textContent: all > 0 ? `${count(all, "input")}, each run on both versions` : trials > 0 ? `${count(trials, "trial")} written, none has run yet` : now === "running" ? "Every input will be a mark here." : "No input was tried." })] : [
+    el("span", { textContent: `${count(all, "input")}${done ? "" : " so far"}, each run on both versions` }),
+    part("mark", sum.same + sum.nearly, sum.nearly > 0 ? `the same, ${fmt(sum.nearly)} of them nearly` : "the same"),
+    sum.kept > 0 ? part("gold", sum.kept, "as promised") : null,
+    sum.red > 0 ? part("red", sum.red, "not mentioned") : null,
+    sum.open > 0 || !done ? part("mark", sum.open, done ? "different, but not sorted" : "different") : null,
   ]));
 }
 
-function drawMarks() {
-  const { place, marks } = S;
-  const { letters, owner } = marks;
+/** The kinds of marks from the bottom to the top: its name, whether it's tall, and which marks it holds. */
+function layers() {
+  const { letters, owner } = S.marks;
   const lit = S.peek || ownerOf(S.sel);
+  const open = (i) => owner[i] > 0 && !S.choices.has(owner[i]) && !S.decided;
+  return [
+    ["same", false, (i) => !isDifferent(letters[i])],
+    ["unsorted", true, (i) => owner[i] === 0 && isDifferent(letters[i])],
+    ["gold", true, (i) => owner[i] < 0],
+    ["decided-marks", true, (i) => owner[i] > 0 && !open(i)],
+    ["others", true, (i) => open(i) && lit > 0 && owner[i] !== lit],
+    ["lit", true, (i) => open(i) && (lit <= 0 || owner[i] === lit)],
+  ];
+}
+function drawMarks(now) {
+  const { place, marks } = S;
   const height = Math.max(place.height, 1);
   strip.classList.toggle("dense", place.cell !== 4);
   strip.classList.toggle("calm", marks.n === 0);
-  strip.style.paddingBottom = place.wide ? `${8 + place.lines * 20}px` : "0";
+  strip.classList.toggle("fills", !S.report && place.wide);
+  strip.style.paddingBottom = place.wide ? `${4 + place.lines * 18}px` : "0";
   $("marks").setAttribute("height", height);
-  $("reader").style.height = document.querySelector(".ring").style.height = `${height}px`;
+  $("reader").style.height = `${height}px`;
+  document.querySelector(".ring").style.height = `${height + 16}px`;
   $("reader").max = Math.max(0, marks.n - 1);
   $("reader").disabled = marks.n === 0;
-  const path = (id, tall, wanted) => {
+  for (const [id, tall, wanted] of layers()) {
     const d = pathOf(marks, place, tall, wanted);
     if ($(id).getAttribute("d") !== d) $(id).setAttribute("d", d);
-  };
-  const open = (i) => owner[i] > 0 && !S.choices.has(owner[i]) && !S.decided;
-  path("same", false, (i) => !isDifferent(letters[i]));
-  path("unsorted", true, (i) => owner[i] === 0 && isDifferent(letters[i]));
-  path("gold", true, (i) => owner[i] < 0);
-  path("decided-marks", true, (i) => owner[i] > 0 && !open(i));
-  path("others", true, (i) => open(i) && lit > 0 && owner[i] !== lit);
-  path("lit", true, (i) => open(i) && (lit <= 0 || owner[i] === lit));
+  }
   const live = !S.report;
-  fill($("labels"), JSON.stringify([place.width, place.height, place.lines, place.wide, place.at.map(({ group, x, y }) => [group.at, group.n, x, y]), live]), () => place.at.map(({ group, x, y }) => {
-    const number = group.n > 0 ? fmt(group.n) : S.back.has(group.at) ? count(S.back.get(group.at), "trial") : "";
+  fill($("labels"), JSON.stringify([place.width, place.height, place.lines, place.wide, place.at.map(({ group, x, y }) => [group.at, group.n, x, y, S.back.get(group.at), S.steps.get(group.id)]), live, now]), () => place.at.map(({ group, x, y, width }) => {
+    const number = group.n > 0 ? fmt(group.n) : S.back.has(group.at) ? count(S.back.get(group.at), "trial") : now === "running" && S.steps.get(group.id) === "started" ? "being written" : "";
     const label = el("div", {}, place.lines === 3 ? foldName(group.name).flatMap((part, i) => (i > 0 ? [el("br"), part] : [part])) : group.name, place.lines > 1 ? el("br") : " ", el("span", { textContent: number }));
-    Object.assign(label.style, { left: `${x}px`, top: `${place.wide ? 76 + place.height + 6 : 76 + y - 23}px` });
+    Object.assign(label.style, { left: `${x}px`, top: `${place.wide ? place.height + 8 : y - 22}px`, width: live && place.wide ? `${width}px` : "" });
     return label;
   }));
+}
+
+// ---------- the lens ----------
+const LENS = { width: 148, height: 76, radius: 38 };
+const lens = el("div", { className: "lens" }, drawn(`<svg viewBox="0 0 ${LENS.width} ${LENS.height}" aria-hidden="true"><g style="filter:url(#lens-bend)"><rect class="floor" width="${LENS.width}" height="${LENS.height}"/><g>${layers().map(([name]) => `<path class="${name}"/>`).join("")}<rect class="here" rx="1.6"/></g></g></svg>`));
+strip.append(lens);
+bendingFilter("lens-bend", { ...LENS, edge: 15, depth: 13 });
+
+/** The marks around one of them, larger. */
+function drawLens(at) {
+  lens.classList.toggle("on", at >= 0);
+  if (at < 0) return;
+  const { place, marks } = S;
+  const large = place.cell === 4;
+  const zoom = large ? 2.5 : 3.4;
+  const [x, y] = [place.X[at] + (large ? 2.5 : 1), place.Y[at]];
+  const [wide, high] = [LENS.width / 2 / zoom, LENS.height / 2 / zoom];
+  const group = lens.querySelector("g g");
+  layers().forEach(([, tall, wanted], i) => group.children[i].setAttribute("d", pathOf(marks, place, tall, wanted, { left: x - wide, right: x + wide, top: y - high, bottom: y + high })));
+  for (const [name, value] of Object.entries({ x: x - (large ? 3 : 2), y: y - place.row / 2 - 0.6, width: large ? 6 : 4, height: place.row + 1.2 })) group.lastChild.setAttribute(name, value);
+  group.setAttribute("transform", `translate(${LENS.width / 2} ${LENS.height / 2}) scale(${zoom}) translate(${-x} ${-y})`);
+  // A finger would cover it.
+  lens.style.translate = `${Math.round(x)}px ${Math.round(S.touch ? y - 66 : y)}px`;
 }
 
 /** What a mark is, in two lines. What went in is only known for the examples, so it says "for example". */
@@ -281,36 +361,49 @@ function wordsFor(i) {
   const letter = S.marks.letters[i];
   const trial = S.trials.get(S.marks.trialOf[i]);
   const example = isDifferent(letter) ? trial.examples.find(({ effect }) => effect === EFFECT_OF[letter]) : undefined;
-  const owner = S.marks.owner[i];
-  return [oneLine(subjectOf(trial.name)), `${KIND[letter]}${example ? `, for example ${oneLine(cut(example.x, 70))}` : ""}`, owner > 0 ? "red" : owner < 0 ? "gold" : "muted"];
+  return [oneLine(subjectOf(trial.name)), `${KIND[letter]}${example ? `, for example ${oneLine(cut(example.x, 70))}` : ""}`];
+}
+
+/** What Huginn is trying right now. */
+function wordsInFlight() {
+  const trial = S.trials.get(S.follow);
+  if (!trial?.marks) return ["", ""];
+  const different = [...trial.marks].filter(isDifferent).length;
+  return [oneLine(subjectOf(trial.name)), different > 0 ? `${fmt(different)} of ${count(trial.marks.length, "input")} different` : `${count(trial.marks.length, "input")}, all the same`];
 }
 
 /** The mark that is being looked at, the words about it, and the ravens over it. */
 function drawHere(now) {
   const { place, marks } = S;
+  if (now === "home") return fly(now, -1);
   if (!place) return;
   const at = S.hover >= 0 ? S.hover : S.cur;
-  const resting = now === "running" || at < 0 || at >= marks.n;
-  const [x, y] = resting ? [0, 0] : [place.X[at] + 0.5, place.Y[at]];
-  const half = place.cell === 4 ? 5 : 4;
-  $("gaze").setAttribute("d", resting || !place.wide ? "" : `M${x} 1V${Math.max(1, y - 9)}`);
-  $("here").setAttribute("d", resting || (S.hover < 0 && S.sel?.kind === "done") ? "" : `M${x - half} ${y - place.row / 2 - 2}h${half * 2}v${place.row + 4}h-${half * 2}z`);
-  const words = now === "home" ? ["Paste a link to a Python pull request on GitHub.", "The ravens run the old and the new code, and compare.", "muted"]
-    : now === "running" || marks.n === 0 || at >= marks.n ? ["", "", "muted"]
-    : (S.hover < 0 && !S.seen) || at < 0 ? ["Each mark is one input, run on both versions.", "Point at one, or drag across, to see what was tried.", "muted"] : wordsFor(at);
-  for (const box of [$("caption"), $("below")]) {
-    box.children[0].textContent = words[0];
-    box.children[1].textContent = words[1];
-    box.children[1].className = words[2];
-  }
-  if (at >= 0 && at < marks.n) {
+  const none = now === "running" || at < 0 || at >= marks.n;
+  const close = !none && (S.hover >= 0 || S.near);
+  drawLens(close ? at : -1);
+  const large = place.cell === 4;
+  const [x, y] = none ? [0, 0] : [place.X[at] + (large ? 2.5 : 1), place.Y[at]];
+  const end = close ? y - (S.touch ? 104 : 38) : y - place.row / 2 - 3;
+  $("gaze").setAttribute("d", none || !place.wide || end < -24 ? "" : `M${x} -26V${end}`);
+  const ring = none || close || S.sel?.kind === "done" ? { width: 0, height: 0 } : { x: x - (large ? 4.5 : 3.5), y: y - place.row / 2 - 2, width: large ? 9 : 7, height: place.row + 4 };
+  for (const [name, value] of Object.entries(ring)) $("here").setAttribute(name, value);
+  $("here").style.display = ring.width ? "" : "none";
+  const words = now === "running" ? wordsInFlight() : marks.n === 0 || at >= marks.n ? ["", ""] : (S.hover < 0 && !S.seen) || at < 0 ? ["Each mark is one input, run on both versions", "Point at one, or drag across, to see what was tried."] : wordsFor(at);
+  $("caption").classList.toggle("empty", !words[0]);
+  for (const box of [$("caption"), $("below")]) words.forEach((text, i) => { box.children[i].textContent = text; });
+  if (!none) {
     $("reader").value = at;
-    $("reader").setAttribute("aria-valuetext", wordsFor(at).slice(0, 2).join(". "));
+    $("reader").setAttribute("aria-valuetext", wordsFor(at).join(". "));
   }
   fly(now, at);
 }
 
 function fly(now, at) {
+  if (now === "home") {
+    const width = $("ask").clientWidth;
+    ravens.free = true;
+    return ravens.aim(Math.min(112, width * 0.24), width - Math.min(150, width * 0.24), width);
+  }
   const { place, marks } = S;
   const inPromises = (i) => i >= marks.groups[PROMISES].from && marks.groups[PROMISES].n > 0;
   const home = place.at.find(({ group }) => group.at === PROMISES);
@@ -336,8 +429,6 @@ function fly(now, at) {
   // Two ravens need room for two.
   else if (Math.abs(muninn - perch) < 80 && !(at >= 0 && at < marks.n && inPromises(at))) muninn = perch + 80 < place.width - 16 ? perch + 80 : perch - 100;
   S.perch = perch;
-  // At the first mark the tail would stick out of the page.
-  if (place.wide) perch = Math.max(perch, 34 - strip.getBoundingClientRect().left);
   ravens.free = S.hover < 0 && now !== "running";
   ravens.aim(perch, muninn, place.width);
 }
@@ -345,83 +436,125 @@ function fly(now, at) {
 // ---------- the two lists ----------
 function statusOf(id) {
   if (S.decided) return S.decided.body?.includes(`### ${surprises().find((one) => one.id === id).title.replace(/[\r\n]+/g, " ").replace(/([\\*_[\]<>|])/g, "\\$1")}`) ? (S.decided.link ? "comment posted" : "in the comment") : DECIDED[S.choices.get(id)] ?? "decided";
-  const choice = S.choices.get(id);
-  if (choice === "comment" && S.send?.state === "waiting") return S.start.pull ? `posting in ${S.send.left} s` : `saving in ${S.send.left} s`;
-  return DECIDED[choice] ?? "to decide";
+  return DECIDED[S.choices.get(id)] ?? "to decide";
 }
-const promiseStatus = ({ kind, verdict }) => (kind === "keeps" && verdict === "kept" ? "holds so far" : kind === "keeps" && verdict === "not shown" ? "unclear" : PROMISE[verdict]);
 const isSelected = ({ kind, id }) => S.sel?.kind === kind && S.sel.id === id;
-
 /** All marks that belong to it. Without a record of them, the inputs of the example's own trial. */
 const inputsOf = (owner, evidence) => S.of.get(owner)?.length ?? evidence.count;
+function promiseStatus({ id, kind, verdict, evidence }) {
+  if (kind === "keeps") return { kept: ["s-yes", "gold", "Holds in everything that was tried"], broken: ["s-no", "", "Not true"] }[verdict] ?? ["s-unclear", "muted", "Unclear"];
+  return { kept: ["s-yes", "gold", evidence ? `Shown by ${count(inputsOf(-id, evidence), "input")}` : "Shown"], broken: ["s-no", "", "Not true"] }[verdict] ?? ["s-unclear", "muted", "No input shows it"];
+}
+
 function drawLists(now) {
-  const row = (item, key, title, inputs, status, tone) => {
-    const on = isSelected(item);
-    const node = button("", `row ${item.kind} ${item.id}`, () => open(item), { className: `row${on ? " on" : ""}`, "aria-pressed": String(on) });
+  const row = (item, sign, title, under) => {
+    const node = button([sign, el("b", {}, rich(title)), el("span", { textContent: under })], `row ${item.kind} ${item.id}`, () => { open(item); showEvidence(); }, { className: `row${isSelected(item) ? " on" : ""}`, "aria-pressed": String(isSelected(item)) });
     node.onpointerenter = () => peek(ownerOf(item));
     node.onpointerleave = () => peek(0);
-    node.append(el("span", { className: "key", textContent: key <= 9 ? key : "" }), el("span", { className: "what" }, soft(title)), el("span", { className: "state" }, el("span", { textContent: inputs }), el("span", { className: tone, textContent: status })));
     return node;
   };
-  const found = surprises().map(({ id, title, evidence }, i) => [{ kind: "finding", id }, i + 1, title, count(inputsOf(id, evidence), "input"), statusOf(id), S.choices.has(id) || S.decided ? "" : "red"]);
-  const empty = now === "done" ? "Nothing, in what was tried." : now === "running" || now === "opening" ? "Nothing sorted yet." : now === "home" ? "Huginn looks for changes that the text leaves out." : "Nothing sorted before it stopped.";
-  fill($("findings"), JSON.stringify([found, S.sel, empty]), () => (found.length > 0 ? found.map((one) => row(...one)) : [el("div", { className: "empty", textContent: empty })]));
+  const found = surprises().map(({ id, title, evidence }) => {
+    const over = S.choices.has(id) || S.decided;
+    return [{ kind: "finding", id }, over ? SIGN[S.choices.get(id)] ?? "s-yes" : "s-open", over ? "muted" : "red", title, `${count(inputsOf(id, evidence), "input")}, ${statusOf(id)}`];
+  });
+  const empty = { done: "Nothing, in what was tried.", running: "Huginn looks for changes that the text leaves out." }[now] ?? "Nothing sorted before it stopped.";
+  fill($("findings"), JSON.stringify([found, S.sel, empty]), () => (found.length > 0 ? found.map(([item, sign, tone, title, under]) => row(item, icon(sign, tone), title, under)) : [el("p", { className: "empty", textContent: empty })]));
 
-  const promises = tested().map((claim, i) => [{ kind: "promise", id: claim.id }, found.length + i + 1, `“${claim.quote}”`, claim.evidence && claim.kind === "changes" ? count(inputsOf(-claim.id, claim.evidence), "input") : "", promiseStatus(claim), claim.verdict === "kept" ? "gold" : ""]);
+  const promises = tested().map((claim) => [{ kind: "promise", id: claim.id }, promiseStatus(claim), `“${claim.quote}”`]);
   const claims = S.report ? [] : (S.claims ?? []).filter(({ kind }) => kind !== "untestable");
   const rest = (S.report?.promises ?? S.claims ?? []).filter(({ kind }) => kind === "untestable");
-  const waiting = now === "done" ? "It promises nothing about behaviour." : now === "home" ? "Muninn checks every promise in the text." : now === "running" || now === "opening" ? "Reading the pull request." : "Not finished.";
+  const waiting = { done: "It promises nothing about behaviour.", running: "Muninn reads what the text promises." }[now] ?? "Not finished.";
   fill($("promises"), JSON.stringify([promises, claims, rest.length, S.sel, waiting, now]), () => [
-    ...promises.map((one) => row(...one)),
-    ...claims.map(({ quote }) => el("div", { className: "empty" }, el("div", { textContent: `“${quote}”` }), el("div", { textContent: now === "running" ? "being tested" : "not finished" }))),
-    promises.length + claims.length === 0 ? el("div", { className: "empty", textContent: rest.length > 0 ? "It promises nothing that running it could show." : waiting }) : null,
-    rest.length > 0 ? el("div", { className: "empty", textContent: `Can’t be shown by running it: ${sentence(rest.map(({ quote }) => `“${cut(quote, 90)}”`))}` }) : null,
+    ...promises.map(([item, [sign, tone, under], title]) => row(item, icon(sign, tone), title, under)),
+    ...claims.map(({ quote }) => el("div", { className: "row", style: "pointer-events:none" }, icon("s-wait", "muted"), el("b", {}, rich(`“${quote}”`)), el("span", { textContent: now === "running" ? "Being tested" : "Not finished" }))),
+    promises.length + claims.length === 0 ? el("p", { className: "empty", textContent: rest.length > 0 ? "It promises nothing that running it could show." : waiting }) : null,
+    rest.length > 0 ? el("p", { className: "empty" }, rich(`Can’t be shown by running it: ${sentence(rest.map(({ quote }) => `“${cut(quote, 90)}”`))}`)) : null,
   ]);
 }
 
 // ---------- the evidence ----------
 function drawEvidence(now) {
   const { sel } = S;
-  const [key, make] = now === "home" ? [JSON.stringify(earlier), paneHome]
-    : now === "opening" ? ["opening", () => []]
-    : now === "running" ? [JSON.stringify(S.log.slice(-11)), paneLog]
-    : now === "stopped" || now === "failed" ? [JSON.stringify([now, S.failed, [...S.steps]]), () => paneStopped(now)]
-    : sel?.kind === "done" ? [JSON.stringify(["done", [...S.choices], S.decided, S.send?.state, S.send?.text, S.copied]), paneDone]
+  const [key, make] = now === "running" ? [JSON.stringify([now, stages()]), paneRunning]
+    : now !== "done" ? [JSON.stringify([now, S.failed, stages()]), () => paneStopped(now)]
+    : sel?.kind === "done" ? [JSON.stringify(["done", [...S.choices], S.decided, S.send?.state === "error", S.send?.text, S.copied]), paneDone]
     : sel?.kind === "nothing" ? ["nothing", paneNothing]
     : [JSON.stringify([sel, S.tab, S.example, S.writing, S.copied, [...S.whole], sel?.kind === "mark" ? S.cur : 0, S.writing ? [...S.choices] : 0]), sel?.kind === "mark" ? paneMark : paneItem];
+  drawTabs(now === "done" && ["finding", "promise", "mark"].includes(sel?.kind) ? tabsOf(sel) : []);
   fill($("evidence"), `${S.start?.id} ${key}`, make);
 }
-
-const heading = (text) => el("h3", {}, soft(text));
-const why = (text) => el("p", { className: "why", textContent: text });
-const small = (text) => el("p", { className: "note", textContent: text });
-
-function paneLog() {
-  const lines = S.log.slice(-11);
-  return [el("div", { className: "log", "aria-live": "off" }, lines.map(({ left, right, seen }) => el("div", { className: seen ? "seen" : "" }, el("span", { textContent: `>>> ${oneLine(left)}` }), el("span", { textContent: right }))))];
+function tabsOf(sel) {
+  if (sel.kind === "mark") return [["result", "Result"], ["script", "Script"]];
+  const { evidence } = sel.kind === "finding" ? surprises().find(({ id }) => id === sel.id) : tested().find(({ id }) => id === sel.id);
+  return [["result", "Result"], evidence ? ["script", "Script"] : undefined, S.diff ? ["change", "Code change"] : undefined].filter(Boolean);
+}
+/** The buttons stay the same ones, so that the light part can slide from one to the next. */
+function drawTabs(names) {
+  if (!names.some(([id]) => id === S.tab)) S.tab = "result";
+  fill($("tabs"), names.length < 2 ? "" : JSON.stringify(names), () => (names.length < 2 ? [] : [el("div", { className: "tabs", role: "group", "aria-label": "What to show", style: `--n:${names.length}` }, names.map(([id, name]) => button(name, `tab ${id}`, () => { Object.assign(S, { tab: id, writing: false, copied: "" }); refresh("view"); }, { className: "tab" })))]));
+  const at = names.findIndex(([id]) => id === S.tab);
+  $("tabs").firstChild?.style.setProperty("--at", at);
+  $("tabs").querySelectorAll(".tab").forEach((tab, i) => { tab.classList.toggle("on", i === at); tab.setAttribute("aria-pressed", String(i === at)); });
 }
 
-function paneHome() {
-  if (earlier.length === 0) return [heading("Nothing checked yet."), why("The first check of a project takes two or three minutes. Most of that is the agents writing their trials.")];
-  return [heading("Earlier checks"), el("div", { className: "lines" }, earlier.slice(0, 7).map(({ id, title, headline, running }) => button([el("span", { textContent: title }), el("span", { className: "muted", textContent: running ? "running now" : headline?.replaceAll("'", "’") ?? "stopped early" })], `past ${id}`, () => show(id))))];
+const heading = (text) => el("h3", {}, rich(text));
+const why = (text) => el("p", { className: "why" }, rich(text));
+const small = (text) => el("p", { className: "note" }, el("span", {}, rich(text)));
+
+const isKept = (step) => S.steps.get(step) === "kept";
+const isFinished = (step) => ["saved", "kept"].includes(S.steps.get(step));
+const finished = () => Object.keys(STEPS).filter(isFinished);
+/** Checks from before these steps existed don't have them. */
+const isMissing = (step) => !S.steps.has(step) && ((step === "environment" && S.steps.has("context")) || (step === "muninn-reads" && S.steps.has("muninn-promises")));
+/** How far it is, from the steps that the check itself says it has begun and saved. */
+function stages() {
+  const isOver = STAGES.map(({ steps }) => steps.every((step) => isFinished(step) || isMissing(step)));
+  const hasBegun = STAGES.map(({ steps }) => steps.some((step) => S.steps.get(step) === "started"));
+  const trials = [...S.trials.values()];
+  const ran = trials.filter(({ marks }) => marks).length;
+  const written = [...S.back.values()].reduce((one, more) => one + more, 0);
+  const replaced = noted("wording ").length;
+  return STAGES.map(({ name, steps }, i) => {
+    const state = isOver[i] ? "done" : hasBegun[i] || (!hasBegun.includes(true) && i === isOver.indexOf(false)) ? "busy" : "";
+    const detail = [
+      state === "busy" ? noted("say ").at(-1)?.left ?? "" : "",
+      S.claims ? count(S.claims.length, "claim") : "",
+      written > 0 ? count(written, "trial") : "",
+      state === "done" ? count(S.marks.n, "input") : ran > 0 ? `Trial ${fmt(ran)} of ${fmt(trials.length)}` : "",
+      noted("confirmed")[0]?.right ?? "",
+      replaced > 0 ? `${count(replaced, "title")} said too much` : "",
+    ][i];
+    return { name, state, detail: state ? detail : "", kept: state === "done" && steps.some(isKept) && steps.every((step) => isKept(step) || isMissing(step)) };
+  });
+}
+function stageRow({ name, state, detail, kept }, stopped = false) {
+  const cutOff = stopped && state === "busy";
+  const place = stopped && state === "done" ? "on disk" : kept ? "from disk" : "";
+  return el("div", { className: `stage ${cutOff ? "cut-off" : state}` }, icon(state === "done" ? "s-yes" : cutOff ? "s-unclear" : state ? "s-busy" : "s-wait"), el("b", { textContent: name }), el("span", { textContent: cutOff ? "Stopped here" : [detail, place].filter(Boolean).join(", ") }));
 }
 
-const finished = () => Object.keys(STEPS).filter((step) => ["saved", "kept"].includes(S.steps.get(step)));
+const paneRunning = () => [heading("What the ravens are doing"), el("div", { className: "lines" }, stages().map((stage) => stageRow(stage)))];
 function paneStopped(now) {
-  const done = finished();
+  const back = pausedUntil();
   return [
-    heading(now === "failed" ? "What went wrong" : "Nothing is lost."),
-    why(now === "failed" ? S.failed : "The process was ended the hard way, without a warning. Every finished step was already on disk, so it carries on right there and does nothing twice."),
-    done.length > 0 ? small(`${count(done.length, "finished step")} on disk:`) : small("No step was finished yet, so it starts from the beginning."),
-    done.length > 0 ? el("div", { className: "steps" }, done.map((step) => el("div", { textContent: STEPS[step] }))) : null,
+    heading(back ? "Today’s free model requests are used up" : now === "failed" ? "What went wrong" : "Nothing is lost"),
+    why(back ? `New ones come at ${back} your time. Every finished step is on disk, so it carries on right there.` : now === "failed" ? S.failed : "The process was ended the hard way, without a warning. Every finished step was already on disk, so it carries on right there and does nothing twice."),
+    el("div", { className: "lines" }, stages().map((stage) => stageRow(stage, true))),
   ];
+}
+/** The free limits come back at midnight in California. Nobody should have to work out when that is. */
+function pausedUntil() {
+  if (!/midnight Pacific/.test(S.failed ?? "")) return undefined;
+  const back = new Date(Math.ceil(Date.now() / 3_600_000) * 3_600_000);
+  while (back.toLocaleString("en-GB", { timeZone: "America/Los_Angeles", hour: "2-digit" }) !== "00") back.setTime(back.getTime() + 3_600_000);
+  return back.toLocaleString("en-GB", { hour: "2-digit", minute: "2-digit" });
 }
 
 function paneNothing() {
   const { counts, unreached, skipped } = S.report;
   const changed = counts.changed ?? [...S.marks.letters].filter(isDifferent).length;
   return [
-    heading("Nothing found in what was tried."),
+    heading("Nothing found in what was tried"),
     why(counts.inputs === 0 ? "No input could run the change, so this says nothing about it." : changed > 0 ? `${count(counts.inputs, "input")} ran on both versions. ${fmt(changed)} came out different, and the kinds of difference among them fit what the pull request promises or are small.` : `${count(counts.inputs, "input")} ran on both versions, and every one of them came out the same.`),
     why("That covers what was tried. It can’t prove that nothing else changed."),
     unreached.length > 0 ? small(`No input ran ${unreached.length === 1 ? "this changed line" : "these changed lines"}: ${unreached.join(", ")}.`) : null,
@@ -435,25 +568,20 @@ function sides(before, after, script, tone) {
   const { baseSha, headSha } = S.report ?? S.start;
   // The same parts on both sides stand next to each other.
   const even = old.length === now.length;
-  const side = (name, sha, rows, ink) => el("div", { className: `side${even ? " even" : ""}`, style: even ? `grid-row:span ${rows.length + 1}` : "" },
-    el("div", { className: "which" }, el("b", { textContent: name }), " ", el("span", { className: "muted", textContent: sha.slice(0, 7) })),
+  const side = (name, sha, rows, others, ink) => el("div", { className: `side${even ? " even" : ""}`, style: even ? `grid-row:span ${rows.length + 1}` : "" },
+    el("h4", {}, name, " ", el("span", { textContent: sha.slice(0, 7) })),
     rows.flatMap(({ label, text, changed }, i) => {
       const key = `${name} ${i}`;
-      const long = text.length > 260;
+      const { before: start, middle, after: end, cut: long } = partsOf(text, changed && even && others[i].label === label ? others[i].text : undefined, S.whole.has(key));
       return [
         el("div", { className: "label", title: label }, soft(cut(oneLine(label), 40))),
-        el("div", { className: `value ${changed ? ink : "muted"}` }, long && !S.whole.has(key) ? `${text.slice(0, 200)}…` : text, long ? el("div", {}, button(S.whole.has(key) ? "Show less" : `Show all ${fmt(text.length)} characters`, key, () => { S.whole[S.whole.has(key) ? "delete" : "add"](key); refresh("view"); }, { className: "link" })) : null),
+        el("div", { className: `value ${changed ? ink : "muted"}` }, start, middle ? el("mark", { textContent: middle }) : null, end, long ? el("div", {}, button(S.whole.has(key) ? "Show less" : `Show all ${fmt(text.length)} characters`, key, () => { S.whole[S.whole.has(key) ? "delete" : "add"](key); refresh("view"); }, { className: "link" })) : null),
       ];
     }));
-  return el("div", { className: "sides" }, side("before", baseSha, old, ""), side("after", headSha, now, tone));
+  return el("div", { className: "sides" }, side("Before", baseSha, old, now, ""), side("After", headSha, now, old, tone));
 }
-const calls = (lines) => el("code", { className: "call" }, lines.map((line) => el("div", {}, el("span", { className: "muted", textContent: ">>> " }), line)));
-
-function tabs(names) {
-  if (!names.some(([id]) => id === S.tab)) S.tab = "result";
-  return el("div", { className: "tabs" }, names.map(([id, name]) => button(el("span", { textContent: name }), `tab ${id}`, () => { Object.assign(S, { tab: id, writing: false, copied: "" }); refresh("view"); }, { className: `tab${S.tab === id ? " on" : ""}`, "aria-pressed": String(S.tab === id) })));
-}
-const copyButton = (label, text) => button(S.copied === "yes" ? "Copied" : S.copied === "no" ? "Copying is blocked here" : label, "copy", () => copy(text()), { className: "btn" });
+const calls = (lines) => el("code", { className: "call well" }, lines.map((line) => el("div", { textContent: line })));
+const copyButton = (label, text) => button(S.copied === "yes" ? [icon("i-check"), "Copied"] : S.copied === "no" ? "Copying is blocked here" : label, "copy", () => copy(text()), { className: "btn" });
 const scriptTab = (words, script) => [el("div", { className: "between" }, el("span", { className: "muted", textContent: words }), copyButton("Copy script", () => script)), el("pre", { tabIndex: 0, textContent: script.trim() })];
 
 function diffTab() {
@@ -469,13 +597,12 @@ function paneItem() {
   const claim = finding ? undefined : tested().find(({ id }) => id === S.sel.id);
   const { evidence } = finding ?? claim;
   const top = finding ? [heading(finding.title), finding.decision ? why(`You decided earlier: ${finding.decision}`) : null, finding.why ? why(finding.why) : null] : [heading(`“${claim.quote}”`), why(promiseWords(claim))];
-  const bar = tabs([["result", "Result"], evidence ? ["script", "Script"] : undefined, S.diff ? ["change", "Code change"] : undefined].filter(Boolean));
-  if (S.tab === "change") return [bar, ...top, ...diffTab()];
-  if (S.tab === "script") return [bar, ...top, ...scriptTab(evidence.checked ? "Ran on both versions. This is all of it." : "The trial. It ran on both versions with many inputs.", evidence.script)];
+  if (S.tab === "change") return [...top, ...diffTab()];
+  if (S.tab === "script") return [...top, ...scriptTab(evidence.checked ? "Ran on both versions. This is all of it." : "The trial. It ran on both versions with many inputs.", evidence.script)];
   const twin = claim?.kind === "keeps" && evidence;
   const marked = marksOfSelection().length;
   return [
-    bar, ...top,
+    ...top,
     evidence ? el("div", { className: "between" }, calls(evidence.checked ? callsOf(evidence.script) : [`x = ${evidence.x}`])) : null,
     evidence ? sides(evidence.old, evidence.new, evidence.script, finding || twin ? "red" : "gold") : null,
     evidence ? small(proofWords(finding, evidence)) : null,
@@ -504,15 +631,13 @@ function paneMark() {
   const examples = trial.examples.filter(({ effect }) => effect === EFFECT_OF[letter]);
   const example = examples[S.example % Math.max(1, examples.length)];
   const top = different ? [heading(KIND[letter]), why(`${place} It isn’t sorted: ${S.links ? "its kind of difference was judged small, or wasn’t clearly one finding or promise." : "this check didn’t record which finding or promise it belongs to."}`)] : [heading(letter === "." ? "The same in both versions" : KIND[letter]), why(`${place} There is nothing to decide here.`)];
-  const bar = tabs([["result", "Result"], ["script", "Script"]]);
-  if (S.tab === "script") return [bar, ...top, ...scriptTab(`The trial it belongs to: ${oneLine(subjectOf(trial.name))}.`, trial.code)];
-  const step = (by, label, d) => button(document.createRange().createContextualFragment(`<svg width="8" height="14" aria-hidden="true"><path d="${d}"/></svg>`), label, () => { S.example = (S.example + by + examples.length) % examples.length; refresh("view"); }, { className: "btn", "aria-label": label });
+  if (S.tab === "script") return [...top, ...scriptTab(`The trial it belongs to: ${oneLine(subjectOf(trial.name))}.`, trial.code)];
+  const step = (by, label, sign) => button(icon(sign), label, () => { S.example = (S.example + by + examples.length) % examples.length; refresh("view"); }, { className: "btn small", "aria-label": label });
   return [
-    bar, ...top,
-    small(`Its trial: ${oneLine(subjectOf(trial.name))}.`),
-    example ? el("div", { className: "between" }, calls([`x = ${example.x}`]), examples.length > 1 ? el("div", { className: "pager" }, step(-1, "Previous example", "M7 1L1 7l6 6"), el("span", { textContent: `${(S.example % examples.length) + 1} of ${examples.length}` }), step(1, "Next example", "M1 1l6 6-6 6")) : null) : null,
+    ...top,
+    example ? el("div", { className: "between" }, calls([`x = ${example.x}`]), examples.length > 1 ? el("div", { className: "pager" }, step(-1, "Previous example", "i-left"), el("span", { textContent: `${(S.example % examples.length) + 1} of ${examples.length}` }), step(1, "Next example", "i-right")) : null) : null,
     example ? sides(example.old, example.new, trial.code, "") : null,
-    small(example ? `An example from the same trial. ${count(example.count, "input")} came out like it.` : different ? "No example of this kind was saved." : "What went in and what came out is only saved for inputs that differ."),
+    small(example ? `An example from the same trial, ${oneLine(subjectOf(trial.name))}. ${count(example.count, "input")} came out like it.` : `Its trial: ${oneLine(subjectOf(trial.name))}. ${different ? "No example of this kind was saved." : "What went in and what came out is only saved for inputs that differ."}`),
   ];
 }
 
@@ -523,7 +648,7 @@ function draft() {
   const own = sectionOf(surprises().find((one) => one.id === id));
   const text = el("textarea", { className: "draft", id: "draft", rows: 14, spellcheck: false, maxLength: 12_000, value: S.drafts.get(id) ?? own, oninput: ({ target }) => { S.drafts[target.value.trim() && target.value !== own ? "set" : "delete"](id, target.value); } });
   return [
-    el("label", { className: "note", id: "draft-name", for: "draft", style: "display:block", textContent: number ? `Comment on pull request ${number}` : "Comment" }),
+    el("label", { className: "note", id: "draft-name", for: "draft", textContent: number ? `Comment on pull request ${number}` : "Comment" }),
     text,
     small(number ? `It posts from your GitHub account after your last decision, together with the verdict and the promises. You get ${SECONDS} seconds to undo.` : `There is no pull request to post it on, so it’s saved on this computer after your last decision. You get ${SECONDS} seconds to undo.`),
   ];
@@ -533,15 +658,16 @@ function paneDone() {
   const list = surprises();
   const { decided, send } = S;
   const line = ({ id, title }) => {
-    const asks = S.choices.get(id) === "intended" && !isOver();
+    const choice = S.choices.get(id);
+    const asks = choice === "intended" && !isOver();
     const input = asks ? el("input", { value: S.reasons.get(id) ?? "", placeholder: "Why? It’s remembered for the next check of this project.", "aria-label": `Why is it intended: ${title}`, oninput: (event) => { S.reasons.set(id, event.target.value); remember(); }, onfocus: () => hold(true), onblur: () => hold(false), maxLength: 500 }) : null;
     if (input) input.dataset.k = `reason ${id}`;
-    return el("div", {}, el("span", { textContent: title }), el("span", { className: "muted", textContent: S.choices.get(id) === "comment" && !decided ? "in the comment" : statusOf(id) }), input);
+    return el("div", { className: "line" }, icon(SIGN[choice] ?? "s-yes"), el("b", {}, rich(title)), el("span", { textContent: capital(statusOf(id)) }), input);
   };
   const failed = send?.state === "error" && !decided;
   const paste = decided?.body && !decided.link ? decided.body : !decided && decisions("comment").length > 0 ? wholeComment() : undefined;
   return [
-    heading(failed ? "It couldn’t be sent." : "That’s everything the ravens brought back."),
+    heading(failed ? "It couldn’t be sent" : "That’s everything the ravens brought back"),
     failed ? why(send.text) : null,
     decided?.link ? el("p", { className: "why" }, "The comment is posted: ", el("a", { href: decided.link, textContent: decided.link })) : null,
     decided?.remembered > 0 ? why(`${count(decided.remembered, "decision")} remembered for this project.`) : null,
@@ -555,28 +681,31 @@ function paneDone() {
 // ---------- below everything ----------
 function drawDetails(now) {
   const { report } = S;
-  $("details").hidden = !S.start || now === "opening";
+  $("details").hidden = !S.start;
   const done = finished();
-  const kept = Object.keys(STEPS).filter((step) => S.steps.get(step) === "kept");
   const quiet = SEARCHES.filter((_, at) => S.marks.groups[at].n === 0).map(({ name }) => name);
   const again = S.workers.slice(1);
   const part = (title, text) => (text ? el("div", {}, el("b", { textContent: title }), text) : null);
-  const capital = (text) => `${text[0].toUpperCase()}${text.slice(1)}.`;
-  fill($("details").lastElementChild, JSON.stringify([now, done, kept, quiet, again, Boolean(report)]), () => [
-    part("Saved steps", done.length > 0 ? capital(sentence(done.map((step) => STEPS[step]))) : ""),
-    part("Stopped and carried on", again.length > 0 ? again.map(({ pid, kept: steps }, i) => `Process ${S.workers[i].pid} was gone, and process ${pid} went on with ${count(steps, "finished step")} from disk.`).join(" ") : ""),
-    part("Searches with nothing to try", report && quiet.length > 0 ? capital(sentence(quiet)) : ""),
+  const whole = (text) => `${capital(text)}.`;
+  const titles = noted("wording ").map(({ left }) => `“${left}”`);
+  fill($("details").lastElementChild, JSON.stringify([now, done, quiet, again, titles, Boolean(report)]), () => [
+    part("Steps on disk", done.length > 0 ? whole(sentence(done.map((step) => STEPS[step]))) : "None yet."),
+    part("Stopped and carried on", again.length > 0 ? again.map(({ pid, kept }, i) => `Process ${S.workers[i].pid} was gone, and process ${pid} went on with ${count(kept, "finished step")} from disk.`).join(" ") : ""),
+    part("Titles that said too much", titles.length > 0 ? `The evidence didn’t support ${sentence(titles)}, so code wrote another title.` : ""),
+    part("Searches with nothing to try", report && quiet.length > 0 ? whole(sentence(quiet)) : ""),
     part("Small or unusual differences", report?.minor.length > 0 ? report.minor.map(({ title }) => title).join(". ").concat(".") : ""),
     part("Changed lines that no input ran", report?.unreached.length > 0 ? `${report.unreached.join(", ")}.` : ""),
     part("What this can’t tell you", report ? `It covers what was tried, so it can’t prove that nothing else changed.${report.skipped > 0 ? ` ${count(report.skipped, "more kind")} of difference ${report.skipped === 1 ? "was" : "were"} seen but not looked at closely.` : ""}${report.note ? ` ${report.note}` : ""}` : ""),
   ]);
 }
 
-function drawFooter(now) {
+function drawDock(now) {
+  if (now === "home") return;
   const action = (name, key, go, first) => button(key ? [name, el("kbd", { textContent: key })] : name, `do ${name}`, go, { className: `btn${first ? " pri" : ""}` });
   const saved = `${count(finished().length, "finished step")} ${finished().length === 1 ? "is" : "are"} safe on disk.`;
   const last = S.workers.at(-1)?.pid;
   const { send } = S;
+  const waiting = now === "done" && !replaying && !S.writing && send?.state === "waiting";
   let words = S.message;
   let more = "";
   let undo = false;
@@ -584,26 +713,26 @@ function drawFooter(now) {
   if (replaying) {
     words = now === "done" ? "This is a recording of a real check." : "A recording of a real check. Long waits are cut short.";
     actions = now === "done" ? [action("Play it again", "R", again, true)] : [];
-  } else if (now === "home") words ||= "Nothing is posted without you.";
-  else if (now === "running") {
-    words = `${S.pid ? `Process ${S.pid} is working. ` : ""}${S.marks.n > 0 ? `${count(S.marks.n, "input")} so far.` : "The agents are writing their trials."}`;
+  } else if (now === "running") {
+    words ||= S.marks.n > 0 ? `${count(S.marks.n, "input")} so far.` : "The ravens are out.";
+    more = S.pid ? ` Process ${S.pid} is working.` : "";
     actions = [action("Stop", "", stop)];
   } else if (now === "stopped") {
     words ||= `${last ? `Process ${last}` : "The process"} is gone. ${saved}`;
     actions = [action("Carry on", "R", resume, true)];
   } else if (now === "failed") {
     words ||= saved;
-    actions = [action("Try again", "R", resume, true)];
-  } else if (now === "done") {
+    actions = [action(pausedUntil() ? "Carry on" : "Try again", "R", resume, true)];
+  } else {
     const mine = S.sel?.kind === "finding" ? S.choices.get(S.sel.id) : undefined;
     const rest = undecided();
     if (S.writing) {
       words = "Edit it as you like. Nothing is posted yet.";
-      actions = [action("Cancel", "", () => { S.writing = false; refresh("view"); }), action(pullNumber() ? "Post comment" : "Save comment", /Mac|iP/.test(navigator.platform) ? "⌘ ↵" : "ctrl ↵", () => decide("comment"), true)];
-    } else if (send?.state === "waiting") {
-      const what = decisions("comment").length > 0 && S.start.pull ? "Your comment goes out" : "Your decisions are saved";
-      words = send.hold ? `${what} ${SECONDS} s after you’re done typing.` : `${what} in ${send.left} s.`;
-      undo = true;
+      actions = [action("Cancel", "", () => { S.writing = false; refresh("view"); }), action(pullNumber() ? "Post comment" : "Save comment", /Mac|iP/.test(navigator.platform) ? "⌘ Enter" : "Ctrl Enter", () => decide("comment"), true)];
+    } else if (waiting) {
+      words = decisions("comment").length > 0 && S.start.pull ? "Your comment goes out" : "Your decisions are saved";
+      words += send.hold ? ` ${SECONDS} seconds after you’re done typing.` : " in a few seconds.";
+      actions = [action("Undo", "U", takeBack, true)];
     } else if (send?.state === "sending") words = "Sending it.";
     else if (send?.state === "error" && !S.decided) {
       words ||= send.text;
@@ -620,17 +749,22 @@ function drawFooter(now) {
       if (mine && !isOver()) actions.push(action("Change decision", "U", () => reopen(S.sel.id)));
       if (rest.length > 0 && !isOver()) {
         const next = surprises().indexOf(rest[0]) + 1;
-        actions.push(action(`Go to finding ${next}`, String(next), () => open({ kind: "finding", id: rest[0].id }), true));
+        actions.push(action(`Go to finding ${next}`, "", () => open({ kind: "finding", id: rest[0].id }), true));
       } else actions.push(action("Check another pull request", "/", typeLink, true));
     }
     if (!words) {
       const all = surprises().length;
       words = S.decided ? (S.decided.link ? "The comment is posted." : "Your decisions are saved.") : all === 0 ? "Nothing to decide." : `${S.choices.size} of ${all} decided.`;
       if (all > 0 && !S.decided) more = " Nothing is posted without you.";
-    } else if (S.order.length > 0 && !isOver() && !S.writing) undo = true;
+    } else if (S.order.length > 0 && !isOver() && !S.writing && !waiting) undo = true;
   }
-  $("say").setAttribute("aria-live", now === "running" || send?.state === "waiting" ? "off" : "polite");
-  fill($("say"), JSON.stringify([words, more, undo]), () => [el("span", {}, words, el("span", { className: "big", textContent: more })), undo ? button("Undo", "undo", takeBack, { className: "link" }) : null]);
+  $("say").setAttribute("aria-live", now === "running" ? "off" : "polite");
+  fill($("say"), JSON.stringify([words, more, undo, waiting]), () => [
+    waiting ? drawn(`<svg class="clock" viewBox="0 0 26 26" aria-hidden="true"><circle cx="13" cy="13" r="10"/><circle id="left" cx="13" cy="13" r="10" style="stroke-dashoffset:0"/></svg>`) : null,
+    el("span", {}, words, el("span", { className: "big muted", textContent: more })),
+    undo ? button("Undo", "undo", takeBack, { className: "link" }) : null,
+  ]);
+  if (waiting) requestAnimationFrame(() => requestAnimationFrame(() => { const left = $("left"); if (left) left.style.strokeDashoffset = send.hold ? 0 : 63 * (1 - (send.left - 1) / SECONDS); }));
   fill($("actions"), JSON.stringify([actions.map((one) => [one.className, one.textContent]), S.sel?.id, now]), () => actions);
 }
 
@@ -639,12 +773,17 @@ const peek = (owner) => { S.peek = owner; refresh("marks"); };
 /** Opens a finding or a promise at its first mark. */
 function choose(sel, at) {
   const [first = -1] = S.of.get(ownerOf(sel)) ?? [];
-  Object.assign(S, { sel, cur: at ?? first, tab: "result", example: 0, writing: false, copied: "" });
+  Object.assign(S, { sel, cur: at ?? first, near: false, tab: "result", example: 0, writing: false, copied: "" });
 }
 function open(item) {
   choose(item);
   S.message = "";
   refresh("marks");
+}
+/** On a narrow page the evidence stands far below the lists. */
+function showEvidence() {
+  const box = document.querySelector(".evidence");
+  if (box.getBoundingClientRect().left < 60 && innerWidth < 960) requestAnimationFrame(() => requestAnimationFrame(() => box.scrollIntoView({ block: "start", behavior: lessMotion.matches ? "auto" : "smooth" })));
 }
 function pin(i) {
   const owner = S.marks.owner[i];
@@ -660,8 +799,16 @@ function turn(by) {
   if (S.marks.n === 0 || phase() === "running") return;
   const mine = marksOfSelection();
   if (mine.length > 0) S.cur = mine[(Math.max(0, mine.indexOf(S.cur)) + by + mine.length) % mine.length];
-  else if (S.sel?.kind === "mark" || !S.report) return pin(Math.max(0, Math.min(S.marks.n - 1, S.cur + by)));
-  S.seen = true;
+  else if (S.sel?.kind === "mark" || !S.report) pin(Math.max(0, Math.min(S.marks.n - 1, S.cur + by)));
+  else return;
+  lookClosely();
+}
+/** Without a pointer the lens shows up for a moment. */
+let looking;
+function lookClosely() {
+  Object.assign(S, { seen: true, near: true });
+  clearTimeout(looking);
+  looking = setTimeout(() => { S.near = false; refresh("here"); }, 1600);
   refresh("here");
 }
 function walk(by) {
@@ -673,10 +820,11 @@ function walk(by) {
 let held = false;
 const pointed = (event) => {
   const box = strip.getBoundingClientRect();
-  return S.place && markAt(S.place, event.clientX - box.left, event.clientY - box.top - 76);
+  return S.place && markAt(S.place, event.clientX - box.left, event.clientY - box.top);
 };
 strip.addEventListener("pointermove", (event) => {
   if (phase() === "running" || S.marks.n === 0) return;
+  S.touch = event.pointerType === "touch";
   const i = pointed(event) ?? -1;
   if (held && i >= 0 && i !== S.cur) pin(i);
   if (i === S.hover) return;
@@ -693,9 +841,10 @@ strip.addEventListener("pointerdown", (event) => {
   pin(i);
 });
 addEventListener("pointerup", () => { held = false; });
-$("reader").addEventListener("input", (event) => { if (phase() !== "running" && S.marks.n > 0) pin(Number(event.target.value)); });
-new ResizeObserver(() => { if (!S.place || strip.clientWidth !== S.place.width) { arrange(); refresh("marks"); } }).observe(strip);
-document.addEventListener("pointerdown", (event) => { if (!event.target.closest("button,input,select,a,label,summary,pre,[tabindex='0']")) $("page").focus({ preventScroll: true }); });
+$("reader").addEventListener("input", (event) => { if (phase() !== "running" && S.marks.n > 0) { pin(Number(event.target.value)); lookClosely(); } });
+new ResizeObserver(() => { if (S.place && strip.clientWidth && strip.clientWidth !== S.place.width) { arrange(); refresh("marks"); } }).observe(strip);
+new ResizeObserver(() => refresh("here")).observe($("ask"));
+document.addEventListener("pointerdown", (event) => { if (!event.target.closest("button,input,a,label,summary,pre,[popover],[tabindex='0']")) $("page").focus({ preventScroll: true }); });
 
 // ---------- deciding ----------
 function write() {
@@ -705,12 +854,12 @@ function write() {
   requestAnimationFrame(() => requestAnimationFrame(() => {
     $("draft")?.focus({ preventScroll: true });
     $("draft")?.setSelectionRange(0, 0);
-    $("draft-name")?.scrollIntoView({ block: "start" });
+    $("draft-name")?.scrollIntoView({ block: "start", behavior: lessMotion.matches ? "auto" : "smooth" });
   }));
 }
 /** Back up to the marks, when a long comment has pushed them out of sight. */
 function backUp() {
-  if (strip.getBoundingClientRect().top < 0) scrollTo({ top: Math.max(0, scrollY + strip.getBoundingClientRect().top - 24), behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+  if (strip.getBoundingClientRect().top < 160) scrollTo({ top: 0, behavior: lessMotion.matches ? "auto" : "smooth" });
 }
 function decide(how) {
   if (S.sel?.kind !== "finding" || S.choices.has(S.sel.id) || isOver() || replaying) return;
@@ -792,10 +941,11 @@ async function ask(path, body) {
   if (!response.ok) throw new Error(answer.error);
   return answer;
 }
-const tell = (error) => { S.message = error.message; refresh("view"); };
+const tell = (error) => { S.message = curly(error.message); refresh("view"); };
 
 async function check(link) {
   if (S.starting || replaying) return;
+  if (phase() === "running") return tell(new Error("This check is still running. Stop it first, or wait for it."));
   if (!link) {
     S.message = "Paste a link to a pull request first.";
     refresh("view");
@@ -839,12 +989,13 @@ let source;
 function show(id, isNew = false) {
   source?.close();
   clearInterval(clock);
-  S = blank();
-  if (isNew) expect();
+  S = Object.assign(blank(), { opening: true });
+  if (isNew) S.expecting = Date.now() + 8000;
   history.replaceState(null, "", `?review=${encodeURIComponent(id)}`);
   source = new EventSource(`api/reviews/${encodeURIComponent(id)}/events`);
   source.addEventListener("start", (message) => {
     const start = JSON.parse(message.data);
+    if (S.expecting > Date.now()) setTimeout(() => refresh("data"), S.expecting - Date.now() + 100);
     // The server sends everything again after a break. What the person did in the meantime stays.
     const { sel, cur, tab, seen, writing, choices, order, reasons, drafts, send, expecting } = S;
     const same = S.start?.id === start.id;
@@ -866,7 +1017,12 @@ function show(id, isNew = false) {
   });
   source.onmessage = (message) => { happen(JSON.parse(message.data)); refresh("data"); };
   source.onerror = () => {
-    if (source.readyState === EventSource.CLOSED && !S.start) tell(new Error("There is no such check."));
+    if (source.readyState === EventSource.CLOSED && !S.start) {
+      S = blank();
+      history.replaceState(null, "", "./");
+      S.message = "There is no such check.";
+      refresh("data");
+    }
     else if (S.start) tell(new Error("The server doesn’t answer. Start it again with: npm start"));
   };
   refresh("data");
@@ -875,9 +1031,10 @@ function show(id, isNew = false) {
 /** Plays a recording in its real order and pace, but cuts long waits short. */
 async function replay(name) {
   replaying = name;
+  $("page").classList.add("replays");
+  S.opening = true;
   const { start, events } = await (await fetch(`replays/${encodeURIComponent(name)}.json`)).json();
   S = Object.assign(blank(), { start });
-  $("link").value = start.pull ?? "";
   const mine = S;
   refresh("data");
   for (const [i, event] of events.entries()) {
@@ -898,14 +1055,6 @@ async function replay(name) {
 
 async function listEarlier() {
   earlier = await fetch("api/reviews").then((response) => response.json()).catch(() => []);
-  const when = (id) => {
-    const [, day, hours, minutes] = /^(\d{4}-\d\d-\d\d)T(\d\d)-(\d\d)/.exec(id) ?? [];
-    return day ? `, ${new Date(`${day}T${hours}:${minutes}:00Z`).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}` : "";
-  };
-  const select = $("past");
-  select.hidden = earlier.length === 0;
-  select.replaceChildren(el("option", { value: "", textContent: "Earlier checks" }), ...earlier.map(({ id, title }) => el("option", { value: id, textContent: `${title}${when(id)}` })));
-  select.value = earlier.some(({ id }) => id === S.start?.id) ? S.start.id : "";
   refresh("view");
 }
 
@@ -913,19 +1062,22 @@ async function listEarlier() {
 const typeLink = () => { $("link").focus(); $("link").select(); };
 function flipTheme() {
   const theme = document.documentElement.className === "dark" ? "light" : "dark";
-  document.documentElement.className = theme;
+  const flip = () => { document.documentElement.className = theme; };
+  if (document.startViewTransition && !lessMotion.matches) document.startViewTransition(flip);
+  else flip();
   try { localStorage.setItem("two-ravens-theme", theme); } catch {}
-  refresh("view");
+  requestAnimationFrame(() => refresh("view"));
 }
-function flipHelp(show_ = $("help").hidden) {
-  $("help").hidden = !show_;
-  $("keys").setAttribute("aria-expanded", String(show_));
-}
-$("help").append(...KEYS.flatMap(([a, b, text]) => [el("div", {}, el("kbd", { textContent: a }), b ? el("kbd", { textContent: b }) : null), el("div", { textContent: text })]));
+$("help").append(...KEYS.map(([text, ...keys]) => el("div", {}, text, el("span", {}, keys.map((key) => el("kbd", { textContent: key }))))));
 $("theme").onclick = flipTheme;
-$("keys").onclick = () => flipHelp();
-$("ask").addEventListener("submit", (event) => { event.preventDefault(); if (phase() === "running") stop(); else check($("link").value.trim()); });
-$("past").addEventListener("change", (event) => { if (event.target.value) show(event.target.value); });
+$("ask").addEventListener("submit", (event) => { event.preventDefault(); check($("link").value.trim()); });
+$("earlier").addEventListener("keydown", (event) => {
+  const rows = [...$("earlier-list").children];
+  const by = { ArrowDown: 1, ArrowUp: -1 }[event.key];
+  if (by) { event.preventDefault(); rows[(rows.indexOf(document.activeElement) + by + rows.length) % rows.length]?.focus(); }
+  if (event.key !== "Escape") event.stopPropagation();
+});
+addEventListener("scroll", () => $("page").classList.toggle("scrolled", scrollY > 8), { passive: true });
 let copying;
 async function copy(text) {
   S.copied = await navigator.clipboard.writeText(text).then(() => "yes", () => "no");
@@ -940,14 +1092,14 @@ document.addEventListener("keydown", (event) => {
   if (S.writing && event.key === "Enter" && (event.metaKey || event.ctrlKey)) return go(() => decide("comment"));
   if (event.metaKey || event.ctrlKey || event.altKey) return;
   const slider = tagName === "INPUT" && type === "range";
-  if ((tagName === "INPUT" && !slider) || tagName === "TEXTAREA" || tagName === "SELECT") {
+  if ((tagName === "INPUT" && !slider) || tagName === "TEXTAREA") {
     if (event.key === "Escape") go(() => { event.target.blur(); if (S.writing) { S.writing = false; refresh("view"); } });
     return;
   }
   if (slider && event.key.startsWith("Arrow")) return;
   const key = event.key.toLowerCase();
-  if (key === "?") return go(() => flipHelp());
-  if (key === "escape") return !$("help").hidden || S.writing ? go(() => { flipHelp(false); S.writing = false; refresh("view"); }) : undefined;
+  if (key === "?") return go(() => $("help").togglePopover());
+  if (key === "escape") return S.writing ? go(() => { S.writing = false; refresh("view"); }) : undefined;
   if (key === "t") return go(flipTheme);
   if (key === "/") return go(typeLink);
   if (key === "r") return go(again);
@@ -968,6 +1120,11 @@ document.addEventListener("keydown", (event) => {
   if (key === "i") return go(() => decide("intended"));
   if (key === "s") return go(() => decide("skip"));
 });
+
+// ---------- the first look ----------
+drawRidges($("ridges"));
+$("sign").innerHTML = FRAMES.level.map((path, i) => `<path d="${path}" style="fill:var(--${COLOURS[i] ?? "red"})"/>`).join("");
+for (const one of [document.querySelector(".brand"), document.querySelector(".tools"), $("ask"), $("dock"), $("caption"), $("earlier"), $("help")]) glass(one);
 
 const wanted = new URLSearchParams(location.search);
 if (wanted.get("replay")) replay(wanted.get("replay"));

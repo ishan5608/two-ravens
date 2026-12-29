@@ -95,9 +95,9 @@ export function ownersFrom(links) {
 }
 
 // ---------- where each mark stands ----------
-const CHARACTER = 7.8; // width of one, in the 13px of the labels
+const CHARACTER = 6.7; // width of one, in the 13px of the labels
 /** cell: from one column to the next. row: from one line to the next. Smaller when there are very many. */
-const SIZES = [{ cell: 4, row: 12, most: 10 }, { cell: 3, row: 9, most: 28 }];
+const SIZES = [{ cell: 4, row: 12, most: 10 }, { cell: 3, row: 8, most: 28 }];
 
 /** A name in two lines, as narrow as its spaces allow. */
 export function foldName(name) {
@@ -117,7 +117,7 @@ const across = (widths) => widths.reduce((all, one) => all + one, 0) + GAP * (wi
 /** The fewest lines in which every search has room for its marks and its label. Smaller marks when there are too many. */
 function fit(groups, width, least, atLeast, live) {
   const spare = (width - across(least)) / groups.length;
-  for (const size of SIZES) {
+  for (const size of live ? SIZES.slice(1) : SIZES) {
     // While inputs come in, every search keeps its place, from the first moment on.
     const fixed = live ? least.map((one) => Math.floor((one + spare) / size.cell) * size.cell) : undefined;
     for (let rows = atLeast; rows <= size.most || size === SIZES.at(-1); rows++) {
@@ -151,7 +151,7 @@ export function layout(marks, width, { live = false, rows: atLeast = 5 } = {}) {
     const between = live ? GAP : groups.length > 1 ? Math.floor((width - best.widths.reduce((all, one) => all + one, 0)) / (groups.length - 1)) : 0;
     let x = 0;
     groups.forEach((group, i) => {
-      at.push({ group, x, y: 0, rows, columns: Math.ceil(group.n / rows) });
+      at.push({ group, x, y: 0, rows, columns: Math.ceil(group.n / rows), width: best.widths[i] });
       x += best.widths[i] + between;
     });
   } else {
@@ -175,15 +175,23 @@ export function layout(marks, width, { live = false, rows: atLeast = 5 } = {}) {
   return { wide: Boolean(best), width, height, cell: size.cell, row: size.row, rows, lines, at, X, Y };
 }
 
-/** One path for all marks that `wanted` lets through: short for the same result, tall for a different one. */
-export function pathOf(marks, place, tall, wanted) {
+/**
+ * One path for all marks that `wanted` lets through: short for the same result, tall for a different one. With `within`,
+ * only for the ones in that part of the strip. Lines with round ends start and end half their width earlier.
+ */
+export function pathOf(marks, place, tall, wanted, within) {
   const { X, Y, cell, row, at } = place;
+  const large = cell === 4;
+  const round = large || within ? (large ? 1.5 : 1) : 0;
+  within ??= { left: 0, right: place.width, top: 0, bottom: place.height };
   const parts = [];
-  for (const { group, rows } of at) {
-    for (let i = group.from; i < group.from + group.n; i++) {
-      if (!wanted(i)) continue;
-      if (tall) parts.push(`M${X[i] + (cell === 4 ? 2.5 : 1)} ${Y[i] - row / 2 + 1}v${row - 2}`);
-      else parts.push(`M${X[i] + (cell === 4 ? 2 : 0.5)} ${Y[i] - (Math.floor((i - group.from) / rows) % 2 ? 1 : cell - 1)}v${cell}`);
+  for (const { group, x, rows, columns } of at) {
+    const [first, last] = [Math.max(0, Math.floor((within.left - x) / cell)), Math.min(columns - 1, Math.floor((within.right - x) / cell))];
+    for (let i = group.from + first * rows; i < Math.min(group.from + (last + 1) * rows, group.from + group.n); i++) {
+      if (Y[i] + row / 2 <= within.top || Y[i] - row / 2 >= within.bottom || !wanted(i)) continue;
+      const up = Math.floor((i - group.from) / rows) % 2;
+      if (tall) parts.push(`M${X[i] + (large ? 2.5 : 1)} ${Y[i] - row / 2 + 1 + round}v${row - 2 - 2 * round}`);
+      else parts.push(large ? `M${X[i] + 2} ${Y[i] - (up ? 0 : 2)}v2` : `M${X[i] + 0.5} ${Y[i] - (up ? 1 : 2) + round / 2}v${3 - round}`);
     }
   }
   return parts.join("");

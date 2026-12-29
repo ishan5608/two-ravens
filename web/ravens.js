@@ -1,13 +1,13 @@
-// Huginn and Muninn. Their motion is the design mockup's, unchanged: where they fly to comes from the check.
+// Huginn and Muninn. Where they fly to comes from the check.
 import { FRAMES } from "./frames.js";
 
 const SVG = "http://www.w3.org/2000/svg";
-const COLOURS = ["rd", "rk", "rw", "rf", "rr", "rb", "rc", "rb"];
+export const COLOURS = ["rd", "rk", "rw", "rf", "rr", "rb", "rc", "rb"];
 
-/** @param {{ strip: HTMLElement, caption: HTMLElement }} place where they live, and the words next to Huginn */
-export function createRavens({ strip, caption }) {
+/** @param {{ perch: HTMLElement, caption: HTMLElement }} place the edge they sit on, and the words next to Huginn */
+export function createRavens({ perch, caption }) {
   const motion = matchMedia("(prefers-reduced-motion: reduce)");
-  const birds = [{ x: null, tx: 0, lift: 0, face: 1, f: "down", eye: true, name: "huginn", colour: "red" }, { x: null, tx: 0, lift: 0, face: -1, f: "level", eye: true, name: "muninn", colour: "gold" }];
+  const birds = [{ x: null, tx: 0, lift: 0, below: 0, face: 1, f: "down", eye: true, name: "huginn", colour: "red" }, { x: null, tx: 0, lift: 0, below: 0, face: -1, f: "level", eye: true, name: "muninn", colour: "gold" }];
   let width = 0;
   let hunting = false;
   let frame = 0;
@@ -23,7 +23,7 @@ export function createRavens({ strip, caption }) {
       if (i === 8) path.setAttribute("class", "eye");
       svg.append(path);
     }
-    strip.prepend(svg);
+    perch.prepend(svg);
     bird.el = svg;
   }
 
@@ -50,11 +50,12 @@ export function createRavens({ strip, caption }) {
           bird.x = bird.tx;
           settle(bird);
         }
-        bird.lift = 0;
+        bird.lift = bird.below = 0;
         if (bird.f[0] === "f") settle(bird);
         return;
       }
-      if (Math.abs(d) > 2 || led) {
+      bird.below = Math.abs(bird.below) > 1 ? bird.below * Math.max(0, 1 - dt * 5) : 0;
+      if (Math.abs(d) > 2 || led || bird.below) {
         bird.x += Math.sign(d) * Math.min(Math.abs(d), Math.max(40, Math.min(Math.abs(d) * 7, 2100)) * dt);
         if (Math.abs(d) > 2) bird.face = d < 0 ? -1 : 1;
         const up = bird.high ?? (led ? 8 : Math.min(14, 4 + Math.abs(d) * 0.05));
@@ -80,7 +81,7 @@ export function createRavens({ strip, caption }) {
   function draw() {
     for (const bird of birds) {
       if (bird.x === null) continue;
-      bird.el.style.transform = `translate(${Math.round(bird.x - 43)}px, ${-Math.round(bird.lift)}px) scaleX(${bird.face})`;
+      bird.el.style.transform = `translate(${Math.round(bird.x - 43)}px, ${Math.round(bird.below - bird.lift)}px) scaleX(${bird.face})`;
       const pose = bird.f + (bird.eye ? "" : "-");
       if (bird.drawn === pose) continue;
       bird.drawn = pose;
@@ -91,7 +92,7 @@ export function createRavens({ strip, caption }) {
     caption.style.transform = `translateX(${Math.round(left ? huginn.tx - 58 : huginn.tx + 58)}px)${left ? " translateX(-100%)" : ""}`;
     caption.style.maxWidth = `${Math.min(470, Math.max(200, (left ? huginn.tx : width - huginn.tx - 50) - 58))}px`;
     caption.style.textAlign = left ? "right" : "left";
-    caption.style.opacity = huginn.high || Math.abs(huginn.tx - huginn.x) > 90 ? 0 : 1;
+    caption.style.opacity = huginn.high || Math.abs(huginn.below) > 20 || Math.abs(huginn.tx - huginn.x) > 90 ? 0 : 1;
   }
 
   const blink = (bird) => setTimeout(() => {
@@ -111,12 +112,12 @@ export function createRavens({ strip, caption }) {
   // Perched ravens watch the pointer.
   document.addEventListener("pointermove", (event) => {
     if (motion.matches || hunting || !api.free || event.pointerType === "touch") return;
-    const box = strip.getBoundingClientRect();
+    const box = perch.getBoundingClientRect();
     const [x, y] = [event.clientX - box.left, event.clientY - box.top];
     let moved = false;
     for (const bird of birds) {
       if (bird.f[0] === "f" || bird.x === null) continue;
-      const pose = y < 6 ? "up" : y > 150 ? "down" : "level";
+      const pose = y < -70 ? "up" : y > 74 ? "down" : "level";
       const face = Math.abs(x - bird.x) < 24 ? bird.face : x > bird.x ? 1 : -1;
       if (pose === bird.f && face === bird.face) continue;
       Object.assign(bird, { f: pose, face });
@@ -141,6 +142,18 @@ export function createRavens({ strip, caption }) {
         bird.x = bird.tx;
         settle(bird);
       }
+      kick();
+    },
+    /** Where they are on the page. */
+    spot() {
+      const { left, top } = perch.getBoundingClientRect();
+      return birds.map(({ x, below }) => (x === null ? undefined : [left + x, top + below]));
+    },
+    /** Their edge is somewhere else now. They fly over from where they were. */
+    come(spots) {
+      const { left, top } = perch.getBoundingClientRect();
+      birds.forEach((bird, i) => { if (spots[i] && bird.x !== null) [bird.x, bird.below] = [spots[i][0] - left, spots[i][1] - top]; });
+      draw();
       kick();
     },
     /** Huginn stays in the air over the newest input. */
