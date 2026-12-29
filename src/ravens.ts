@@ -16,7 +16,9 @@ export class Ravens {
   readonly #app: OmegaApp;
 
   constructor(provider: ModelProvider) {
-    this.#app = createOmega({ providers: [provider], agents: [...BIRDS, ...MUNINN].map((agent) => ({ ...agent, model: provider.id, promptCaching: false, tools: [] })) });
+    // Omega lets agents ask each other by default. A trace showed ours doing that: "search the repository", answered "from your
+    // own knowledge" by an agent that can't search. Facts come from the material and from running the code, so nobody asks around.
+    this.#app = createOmega({ askAgents: false, providers: [provider], agents: [...BIRDS, ...MUNINN].map((agent) => ({ ...agent, model: provider.id, promptCaching: false, tools: [] })) });
   }
 
   /** One question, answered in text that `read` understands. If it doesn't, the agent is told why and asked once more. */

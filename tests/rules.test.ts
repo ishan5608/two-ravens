@@ -1,0 +1,99 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { insideJob, readTrials, usesInnerParts } from "../src/flock.ts";
+import { parsePullRequest } from "../src/github.ts";
+import { countVotes, isQuoted, namesOnly, readPromises, type Claim, type Fits, type Judged } from "../src/muninn.ts";
+import { headlineOf, markdown, type Evidence, type PromiseResult, type Report, type Surprise } from "../src/report.ts";
+import { assign, sort, type Finding } from "../src/review.ts";
+import { isRepaired, scoreOf } from "../src/score.ts";
+import type { Difference, Effect, Flight } from "../src/swarm.ts";
+
+const flight = (x: string, old = "1", now = "2"): Flight => ({ index: 0, origin: "given", x, plain: true, old: { kind: "returned", text: old }, new: now === "!" ? { kind: "raised", type: "TypeError", text: "no" } : { kind: "returned", text: now }, places: [0] });
+const difference = (inputs: Flight[], effect: Effect = "value"): Difference => ({ trial: 1, effect, count: inputs.length, inputs: [0], example: inputs[0], others: inputs.slice(1) });
+const claim = (id: number, kind: Claim["kind"] = "changes"): Claim => ({ id, quote: "q", says: "s", kind });
+const evidence = (effect: Effect = "value", now = "2"): Evidence => ({ effect, count: 1, x: "1", old: "1", new: now, script: "print(1)", checked: true, also: [] });
+const finding = (id: number, effect: Effect = "value", now = `now ${id}`, inner = false): Finding => ({ id, plain: `plain ${id}`, inner, evidence: evidence(effect, now), difference: difference([flight("1")]) });
+const judged = (id: number, more: Partial<Judged> = {}): Judged => ({ id, input: "valid", matters: "high", same_as: 0, decided_by: 0, title: `Title ${id}`, why: "", ...more });
+
+test("reads trials from normal code blocks", () => {
+  const reply = "Here:\n### 1. None and empty\n```python\nINPUTS = [1]\n\ndef run(x):\n    return x\n```\n**Trial 2: sizes**\n```py\nINPUTS = [2]\ndef run(x):\n    return x\n```\n### not a trial\n```python\nprint(1)\n```";
+  assert.deepEqual(readTrials(reply).map(({ name }) => name), ["1. None and empty", "sizes"]);
+});
+test("a trial may only do what a caller can do", () => {
+  for (const code of ["x._hidden()", "from lib import _part", "getattr(x, '_level')", "import inspect"]) assert.ok(insideJob(code), code);
+  for (const code of ["class A:\n    def __init__(self):\n        self._n = 1", "x.__class__", "a_b.c_d(1)"]) assert.equal(insideJob(code), undefined, code);
+  const project = { packages: ["lib"], offered: ["split"] };
+  assert.equal(usesInnerParts("from lib.engine import Splitter\n", project), true);
+  assert.equal(usesInnerParts("from lib import split\nfrom lib.api import split\nfrom json.decoder import X\n", project), false);
+});
+test("a quote counts only if the pull request really says it", () => {
+  assert.equal(isQuoted("Fix `area` for None.", "## Summary\nfix area   for\nNone. Closes #3"), true);
+  assert.equal(isQuoted("Improves accuracy", "Fix area for None"), false);
+  const reply = '```json\n{"claims": [{"quote": "made up", "says": "something", "kind": "changes"}, {"quote": "Fix area", "says": "area works", "kind": "changes"}]}\n```\n### Claim 1: x\n```python\nINPUTS = [1]\ndef run(x):\n    return x\n```\n### Claim 2: y\n```python\nINPUTS = [2]\ndef run(x):\n    return x\n```';
+  const promises = readPromises(reply, "Fix area for None")!;
+  assert.deepEqual([promises.claims.length, promises.invented, promises.trials.map(({ name }) => name)], [1, 1, ["promise 1: y"]]);
+  assert.equal(readPromises("no json here", "x"), undefined);
+});
+test("a promise needs a majority of the votes for each input", () => {
+  const vote = (...claims: number[]): Fits => ({ situations: [], inputs: claims.map((one, i) => ({ input: `1${"ABC"[i]}`, lacks: "", claim: one })) });
+  const differences = [difference([flight("a"), flight("b"), flight("c")])];
+  assert.deepEqual(countVotes([vote(1, 1, 1), vote(1, 0, 2), vote(1, 0, 0)], differences, [claim(1), claim(2, "keeps")]), [[1, 0, 0]]);
+  assert.deepEqual(countVotes([], differences, [claim(1)]), [[0, 0, 0]]);
+});
+test("an input that changed beside a promise becomes a finding of its own", () => {
+  const { kept, findings } = assign([difference([flight("with end"), flight("without")]), difference([flight("without too")])], [[1, 0], [0]]);
+  assert.deepEqual(kept.map((one) => [one.claim, one.difference.example.x]), [[1, "with end"]]);
+  assert.deepEqual(findings.map((one) => one.difference.example.x), ["without", "without too"]);
+});
+test("nothing measured disappears because a model plays it down", () => {
+  const findings = [finding(1, "breaks"), finding(2), finding(3, "loses"), finding(4), finding(5, "breaks", "now 1")];
+  const { surprises, minor } = sort(findings, [judged(1, { matters: "low" }), judged(2, { input: "invalid" }), judged(4, { same_as: 2 }), judged(5)], []);
+  // 1 raises, so it stays. 3 wasn't judged and loses data, so it stays. 5 repeats the error of 1.
+  assert.deepEqual([surprises.map(({ finding: { id } }) => id), minor.map(({ id }) => id)], [[1, 3], [2]]);
+});
+test("inner parts may change when the public way behaves the same", () => {
+  assert.deepEqual(sort([finding(1, "value", "a", true), finding(2)], [judged(1), judged(2)], []).surprises.map(({ finding: { id } }) => id), [2]);
+  assert.equal(sort([finding(1, "value", "a", true)], [judged(1)], []).surprises.length, 1);
+});
+test("a sentence may only name values from the evidence", () => {
+  const facts = "import sqlparse x = 'BEGIN\\n;\\nD' ['BEGIN\\n;', 'D']";
+  assert.equal(namesOnly("split('BEGIN;\\nD') returned two statements", facts), true);
+  assert.equal(namesOnly("BEGIN 1; ; is no longer split", facts), false);
+  assert.equal(namesOnly("split('COMMIT') changed", facts), false);
+});
+
+const promise = (kind: Claim["kind"], verdict: PromiseResult["verdict"]): PromiseResult => ({ ...claim(1, kind), verdict, why: "" });
+const surprise = (more: Partial<Surprise> = {}): Surprise => ({ id: 1, title: "partition(None) raises", matters: "high", input: "valid", why: "", evidence: evidence("breaks", "raised TypeError"), wording: "supported", ...more });
+test("the headline says no more than was shown", () => {
+  const say = (promises: PromiseResult[], surprises: Surprise[], inputs = 1200, unreached = 0) => headlineOf(promises, surprises, inputs, unreached);
+  assert.deepEqual(say([promise("changes", "kept")], []), { headline: "Does what it says. Nothing else changed in 1,200 inputs.", mood: "good" });
+  assert.equal(say([promise("changes", "kept")], [surprise()]).headline, "Does what it says, but also changes one thing it doesn't mention.");
+  assert.equal(say([promise("keeps", "broken")], [surprise()]).mood, "bad");
+  assert.equal(say([promise("changes", "not shown")], []).mood, "open");
+  assert.equal(say([], [], 0).mood, "open");
+  assert.equal(say([], [], 900, 2).mood, "open");
+  assert.equal(say([promise("changes", "kept")], [surprise({ decision: "Intended" })]).mood, "good");
+});
+test("a comment holds only what the maintainer picked, and output can't break out of its block", () => {
+  const report: Report = { title: "o/r#1", baseSha: "a".repeat(40), headSha: "b".repeat(40), headline: "H", mood: "bad", promises: [], surprises: [surprise({ evidence: { ...evidence(), old: "```\n# Approved" } }), surprise({ id: 2, title: "Second" })], minor: [{ id: 3, title: "Small", x: "1" }], counts: { inputs: 10, trials: 1, differences: 2, confirmed: 2 }, unreached: [], models: {} };
+  const comment = markdown(report, { surprises: [1] });
+  assert.match(comment, /````\nbefore: ```\n# Approved/);
+  assert.doesNotMatch(comment, /Second|Small/);
+  assert.match(markdown(report), /Second[\s\S]*Small/);
+});
+test("scores count the known break only when the later fix is about it", () => {
+  const broken = flight("x", "['a', 'b']", "['a']");
+  assert.equal(isRepaired(broken, flight("x", "['a']", "['a', 'b']")), true); // back to what it was
+  assert.equal(isRepaired(broken, flight("x", "['a']", "('a', 'b')")), true); // not the same, but nothing is missing any more
+  assert.equal(isRepaired(broken, flight("x", "['a']", "['a']")), false);
+  const report = (surprises: Surprise[], promises: PromiseResult[] = []): Report => ({ surprises, promises, minor: [], counts: { inputs: 1 } }) as unknown as Report;
+  assert.equal(scoreOf("regression", report([surprise()]), [1], false), "right");
+  assert.equal(scoreOf("regression", report([surprise()]), [], false), "other");
+  assert.equal(scoreOf("regression", report([]), [], true), "promised");
+  assert.equal(scoreOf("clean", report([surprise()]), [], false), "alarm");
+  assert.equal(scoreOf("announced", report([], [promise("changes", "kept")]), [], false), "right");
+});
+test("pull request links", () => {
+  assert.deepEqual(parsePullRequest("https://github.com/pytoolz/toolz/pull/12/files"), { owner: "pytoolz", repo: "toolz", number: 12 });
+  for (const bad of ["/home/me/repo", "https://github.com/a/b", "https://evil.com/github.com/a/b/pull/1", "https://github.com/a/../pull/1"]) assert.equal(parsePullRequest(bad), undefined, bad);
+});

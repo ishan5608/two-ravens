@@ -39,15 +39,20 @@ export async function fetchPullRequest(pull: PullRequest, cache: string): Promis
   return { title: `${pull.owner}/${pull.repo}#${pull.number}`, project: `${pull.owner}/${pull.repo}`, repo, baseSha, headSha, description: `${info.title}\n\n${info.body ?? ""}`.trim(), author: info.user?.login ?? "" };
 }
 
-export async function postComment(pull: PullRequest, body: string): Promise<string> {
+/**
+ * Posts the comment once. A hidden mark in it names the review, so if the process dies right after posting, the resumed
+ * review finds the comment instead of posting it again.
+ */
+export async function postComment(pull: PullRequest, body: string, review: string, base = "https://api.github.com"): Promise<string> {
   const token = process.env.GITHUB_TOKEN;
   if (!token) throw new Error("Posting needs GITHUB_TOKEN. The comment is saved, so you can also paste it yourself.");
-  const response = await fetch(`https://api.github.com/repos/${pull.owner}/${pull.repo}/issues/${pull.number}/comments`, {
-    method: "POST",
-    headers: { accept: "application/vnd.github+json", "user-agent": "two-ravens", authorization: `Bearer ${token}` },
-    body: JSON.stringify({ body }),
-    signal: AbortSignal.timeout(30_000),
-  });
+  const url = `${base}/repos/${pull.owner}/${pull.repo}/issues/${pull.number}/comments`;
+  const headers = { accept: "application/vnd.github+json", "user-agent": "two-ravens", authorization: `Bearer ${token}` };
+  const mark = `<!-- two-ravens: ${review} -->`;
+  const before = await fetch(`${url}?per_page=100&sort=created&direction=desc`, { headers, signal: AbortSignal.timeout(30_000) });
+  const known = before.ok ? ((await before.json()) as { body?: string; html_url: string }[]).find((comment) => comment.body?.includes(mark)) : undefined;
+  if (known) return known.html_url;
+  const response = await fetch(url, { method: "POST", headers, body: JSON.stringify({ body: `${body}\n${mark}` }), signal: AbortSignal.timeout(30_000) });
   if (!response.ok) throw new Error(`GitHub refused the comment (${response.status})`);
   return ((await response.json()) as { html_url: string }).html_url;
 }

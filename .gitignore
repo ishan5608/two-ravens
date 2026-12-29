@@ -3,3 +3,4 @@ node_modules/
 reviews/
 corpus/
 runs/
+web/replays/test.json

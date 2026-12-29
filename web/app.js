@@ -50,7 +50,11 @@ function happen(event, live) {
       break;
     case "inputs": { const trial = state.trials.get(event.trial); if (trial) trial.marks += event.marks; break; }
     case "flight":
-      for (const { trial, differences, problem } of event.reports) if (state.trials.has(trial)) Object.assign(state.trials.get(trial), { reports: differences, problem });
+      // Complete on its own, so that a review read back from disk shows its tracks too.
+      for (const { trial, name, code, marks, differences, problem } of event.reports) {
+        const known = state.trials.get(trial);
+        state.trials.set(trial, { track: known?.track ?? trackOf(name), name: name ?? known.name, code: code ?? known.code, marks: marks ?? known.marks, reports: differences, problem });
+      }
       state.birds = state.birds.map((bird, i) => (bird === "flying" || bird === "back" || (event.round === 2 && i === 7) ? "home" : bird));
       if (event.round === 1) { state.birds[7] = "away"; if (!state.report) say("One bird goes back for the code that no input has reached yet."); }
       break;
@@ -98,8 +102,9 @@ const birds = TRACKS.map(([, name, hint], i) => {
   $("birds").append(item);
   return item;
 });
-const LINES = 3;
-let layout = { row: 54, left: 200, cell: 9, width: 0, tracks: [] };
+const LINES = 4;
+const GAP = 11.5;
+let layout = { row: 58, left: 200, cell: 9, width: 0, tracks: [] };
 
 function place() {
   const width = canvas.clientWidth;
@@ -107,11 +112,11 @@ function place() {
   const names = small ? 92 : 178;
   document.documentElement.style.setProperty("--names", `${names}px`);
   const side = Math.max(width * 0.04, 16);
-  const row = small ? 48 : 54;
+  const row = small ? 50 : 58;
   const tracks = TRACKS.map((_, i) => [...state.trials].filter(([, trial]) => trial.track === i).map(([id, trial]) => ({ id, trial })));
   const longest = Math.max(1, ...tracks.map((list) => list.reduce((sum, { trial }) => sum + trial.marks.length, 0)));
   const left = side + names + 14;
-  const cell = Math.min(9, (width - left - side - 50) / Math.ceil(longest / LINES));
+  const cell = Math.min(12, (width - left - side - 64) / Math.ceil(longest / LINES));
   layout = { row, left, cell, width, tracks, top: 26 };
   const height = row * TRACKS.length + 26 + 16;
   const ratio = devicePixelRatio || 1;
@@ -134,14 +139,14 @@ function foot(x, y, size) {
   paint.lineTo(x + size * 0.72, y + size * 0.72);
 }
 
-const where = (track, n) => ({ x: layout.left + Math.floor(n / LINES) * layout.cell + (n % 2) * layout.cell * 0.3, y: layout.top + track * layout.row + layout.row / 2 + ((n % LINES) - 1) * 13 });
+const where = (track, n) => ({ x: layout.left + Math.floor(n / LINES) * layout.cell + (n % 2) * layout.cell * 0.3, y: layout.top + track * layout.row + layout.row / 2 + ((n % LINES) - (LINES - 1) / 2) * GAP });
 let quiet = false; // true while old events are read in: nothing to animate then
 
 function draw() {
   place();
   const style = getComputedStyle(document.body);
   const [ink, berry] = [style.getPropertyValue("color"), getComputedStyle($("plug")).getPropertyValue("border-top-color")];
-  const size = Math.min(3.6, layout.cell * 0.5 + 0.6);
+  const size = Math.min(4.6, layout.cell * 0.46 + 0.5);
   let moving = false;
   layout.tracks.forEach((list, track) => {
     const marks = list.map(({ trial }) => trial.marks).join("");
@@ -153,14 +158,14 @@ function draw() {
     paint.beginPath();
     for (let n = 0; n < upto; n++) if (!LOUD.has(marks[n])) { const { x, y } = where(track, n); foot(x, y, size); }
     paint.strokeStyle = ink;
-    paint.globalAlpha = 0.5;
-    paint.lineWidth = Math.min(1.15, layout.cell * 0.2);
+    paint.globalAlpha = 0.55;
+    paint.lineWidth = Math.min(1.4, layout.cell * 0.18);
     paint.stroke();
     paint.beginPath();
-    for (let n = 0; n < upto; n++) if (LOUD.has(marks[n])) { const { x, y } = where(track, n); foot(x, y, size * 1.2); }
+    for (let n = 0; n < upto; n++) if (LOUD.has(marks[n])) { const { x, y } = where(track, n); foot(x, y, size * 1.25); }
     paint.strokeStyle = berry;
     paint.globalAlpha = 1;
-    paint.lineWidth = Math.min(2.1, layout.cell * 0.36);
+    paint.lineWidth = Math.min(2.8, layout.cell * 0.36);
     paint.stroke();
     const item = birds[track];
     item.style.top = `${layout.top + track * layout.row}px`;
@@ -169,7 +174,7 @@ function draw() {
     const there = state.shown[track] >= goal;
     item.className = bird === "home" && there ? "home" : bird === "perch" ? "perch" : "away";
     item.lastChild.style.transform = `translateX(${Math.round(where(track, upto).x + 4)}px)`;
-    item.lastChild.style.opacity = bird === "perch" ? 0.16 : "";
+    item.lastChild.style.opacity = bird === "perch" ? 0.18 : "";
   });
   if (moving) requestAnimationFrame(draw);
   else drawing = false;
@@ -184,7 +189,7 @@ function under(event) {
   const [x, y] = [event.clientX - box.left, event.clientY - box.top];
   const track = Math.floor((y - layout.top) / layout.row);
   if (!layout.tracks[track] || x < layout.left - 6) return undefined;
-  const line = Math.max(0, Math.min(LINES - 1, Math.round((y - layout.top - track * layout.row - layout.row / 2) / 13) + 1));
+  const line = Math.max(0, Math.min(LINES - 1, Math.round((y - layout.top - track * layout.row - layout.row / 2) / GAP + (LINES - 1) / 2)));
   let n = Math.round((x - layout.left) / layout.cell) * LINES + line;
   if (n < 0 || n >= state.shown[track]) return undefined;
   for (const { trial } of layout.tracks[track]) {

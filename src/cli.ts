@@ -48,7 +48,7 @@ export async function work(folder: ReviewFolder, answer?: MaintainerAnswer): Pro
   const store = decisionsOf(start.project);
   await runReview(folder, {
     provider, checkWording: futureAgiChecker(), ...(answer ? { answer } : {}), remember: (decision) => store.add(decision),
-    ...(pull ? { post: (body: string) => postComment(pull, body) } : {}),
+    ...(pull ? { post: (body: string) => postComment(pull, body, folder.id) } : {}),
   });
 }
 

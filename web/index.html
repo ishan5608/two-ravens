@@ -32,21 +32,21 @@
       <h1 id="headline">Does this pull request do what it says, and nothing else?</h1>
       <p id="now"></p>
     </div>
-    <dl id="numbers" hidden>
-      <div><dt>inputs, on both versions</dt><dd id="inputs">0</dd></div>
-      <div class="red"><dt>gave a different result</dt><dd id="differ">0</dd></div>
-    </dl>
+    <div class="state">
+      <dl id="numbers" hidden>
+        <div><dt>inputs, on both versions</dt><dd id="inputs">0</dd></div>
+        <div class="red"><dt>gave a different result</dt><dd id="differ">0</dd></div>
+      </dl>
+      <p id="process"></p>
+      <button id="plug" hidden>Pull the plug</button>
+      <button id="again" hidden>Start it again</button>
+    </div>
   </section>
 
   <section id="snow">
     <canvas id="field" aria-label="One footprint for every input that ran on both versions. Red ones gave a different result."></canvas>
     <ol id="birds"></ol>
     <p id="tip" role="status" hidden></p>
-    <div id="plugbar">
-      <p id="process"></p>
-      <button id="plug" hidden>Pull the plug</button>
-      <button id="again" hidden>Start it again</button>
-    </div>
   </section>
 
   <section id="found" hidden>

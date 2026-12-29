@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import {
-  AgentWorkflowRunner, OmegaRuntime, ProviderRegistry, ToolRegistry, defineWorkflow, inputStep, outputStep, tool, toolStep, waitStep, workflowEdge,
+  AgentWorkflowRunner, InMemoryTraceSink, OmegaRuntime, ProviderRegistry, ToolRegistry, defineWorkflow, inputStep, outputStep, tool, toolStep, traceEventSpanId, waitStep, workflowEdge,
   type AgentWorkflowCheckpoint, type ModelProvider, type ToolExecutionContext,
 } from "@future-agi/omega-core";
 import { ANGLES } from "./angles.ts";
@@ -76,9 +76,12 @@ export async function runReview(folder: ReviewFolder, options: ReviewOptions): P
       if (!saved) throw new Error(`Step "${step}" is missing`);
       return saved.value;
     };
-    const traceOf = (step: string, context_: ToolExecutionContext): TraceParent | undefined =>
-      context_.traceId && /^[0-9a-f]{32}$/.test(String(context_.traceId).replaceAll("-", "")) ? { traceId: String(context_.traceId).replaceAll("-", ""), spanId: createHash("sha256").update(`${folder.id} ${step}`).digest("hex").slice(0, 16), sampled: true } : undefined;
-
+    // One review is one trace in Future AGI, also when it was killed and resumed: the id comes from the review's name.
+    const hex = (text: string, length: number) => createHash("sha256").update(text).digest("hex").slice(0, length);
+    const trace: TraceParent = { traceId: hex(folder.id, 32), spanId: hex(`${folder.id} root`, 16), sampled: true };
+    const stepSpans = new Map<string, string>();
+    /** Hangs an agent's run under the workflow step that asked it. */
+    const under = (run: ToolExecutionContext): TraceParent => ({ ...trace, spanId: stepSpans.get(String(run.toolCallId)) ?? trace.spanId });
     const askTrials = (agent: string, question: string, trace?: TraceParent) => ravens.tell(agent, question, (reply) => { const trials = readTrials(reply).slice(0, 6); return trials.length > 0 ? trials : undefined; }, "I found no complete trial in that. Reply with headings and Python code blocks, each with INPUTS and def run(x), as your instructions say.", trace);
     /** Trials the agents wrote, run on both versions while the screen watches. */
     const fly = async (written: { name: string; code: string }[], firstId: number): Promise<Flight> => {
@@ -107,7 +110,7 @@ export async function runReview(folder: ReviewFolder, options: ReviewOptions): P
         flush();
       }
     };
-    const report = (flight: Flight) => flight.reports.map(({ trial, marks, differences, reached, problem }) => ({ trial, inputs: marks.length, reached, problem, differences: differences.slice(0, 6).map(({ effect, count, example }) => ({ effect, count, x: cut(example.x, 200), old: cut(describeOutcome(example.old), 200), new: cut(describeOutcome(example.new), 200) })) }));
+    const report = (flight: Flight) => flight.reports.map(({ trial, marks, differences, reached, problem }, i) => ({ trial, name: flight.trials[i].name, code: flight.trials[i].code, marks, inputs: marks.length, reached, problem, differences: differences.slice(0, 6).map(({ effect, count, example }) => ({ effect, count, x: cut(example.x, 200), old: cut(describeOutcome(example.old), 200), new: cut(describeOutcome(example.new), 200) })) }));
     const isInner = (difference: Difference) => usesInnerParts(flights().trials.find(({ id }) => id === difference.trial)!.code, context);
     const flights = (): Flight => {
       const [first, second] = [have<Flight>("flight"), have<Flight>("second-flight")];
@@ -122,7 +125,7 @@ export async function runReview(folder: ReviewFolder, options: ReviewOptions): P
       steps[id] = async (run) => {
         const { trials } = await folder.once(id, async () => {
           try {
-            return { trials: await askTrials(id, material, traceOf(id, run)) };
+            return { trials: await askTrials(id, material, under(run)) };
           } catch (error) {
             // One bird that doesn't come back is no reason to give up. All of them would be.
             folder.emit("say", { text: `The bird for ${angle.name} didn't come back: ${cut(error instanceof Error ? error.message : String(error), 160)}` });
@@ -136,7 +139,7 @@ export async function runReview(folder: ReviewFolder, options: ReviewOptions): P
     }
     steps["muninn-promises"] = async (run) => {
       const promises = await folder.once<Promises>("muninn-promises", () => ravens.tell("muninn-promises", `${pullText}\n\n${comparison.docs ? `<documentation_changes>\n${comparison.docs}\n</documentation_changes>\n\n` : ""}${diffText}\n\n${describeContext(context)}`,
-        (reply) => readPromises(reply, `${start.description}\n${comparison.docs}`), "Reply with a JSON block with the claims first, exactly in the format from your instructions, then the trials.", traceOf("muninn-promises", run)));
+        (reply) => readPromises(reply, `${start.description}\n${comparison.docs}`), "Reply with a JSON block with the claims first, exactly in the format from your instructions, then the trials.", under(run)));
       folder.emit("promises", { claims: promises.claims, invented: promises.invented });
       return { claims: promises.claims.length };
     };
@@ -154,7 +157,7 @@ export async function runReview(folder: ReviewFolder, options: ReviewOptions): P
         const { trials, reports } = have<Flight>("flight");
         const text = describeRound(trials, reports, describeUnreached(comparison, new Set([...context.outside, ...reports.flatMap(({ reached }) => reached)])));
         if (!text) return { trials: [] };
-        return { trials: await askTrials("huginn-closer", `${material}\n\n# The first round\n${text}`, traceOf("huginn-closer", run)).catch(() => []) };
+        return { trials: await askTrials("huginn-closer", `${material}\n\n# The first round\n${text}`, under(run)).catch(() => []) };
       });
       folder.emit("bird", { bird: "huginn-closer", angle: "a closer look", trials: closer.trials.map(({ name }) => name) });
       return { trials: closer.trials.length };
@@ -190,7 +193,7 @@ export async function runReview(folder: ReviewFolder, options: ReviewOptions): P
         const claims = have<Promises>("muninn-promises").claims.filter(({ kind }) => kind === "changes");
         if (differences.length === 0 || claims.length === 0) return differences.map(({ others }) => [0, ...others.map(() => 0)]);
         const question = `${pullText}\n\n# Claims\n${describeClaims(claims)}\n\n# Inputs whose result changed\n${describeInputs(differences, flights().trials)}`;
-        const votes = await Promise.allSettled([1, 2, 3].map((vote) => ravens.ask("muninn-fit", question, fitSchema, traceOf(`muninn-fit-${vote}`, run))));
+        const votes = await Promise.allSettled([1, 2, 3].map((vote) => ravens.ask("muninn-fit", question, fitSchema, under(run))));
         const cast = votes.flatMap((vote) => (vote.status === "fulfilled" ? [vote.value] : []));
         if (cast.length === 0) throw (votes[0] as PromiseRejectedResult).reason;
         return countVotes(cast, differences, claims);
@@ -225,7 +228,7 @@ export async function runReview(folder: ReviewFolder, options: ReviewOptions): P
         if (findings.length === 0) return { findings: [] };
         const decisions = start.decisions.length > 0 ? `\n\n# Earlier decisions of the maintainers\n${start.decisions.map((text, i) => `${i + 1}. ${text}`).join("\n")}` : "";
         const list = findings.map(({ id, inner, evidence: { script, checked, x, old, new: now, also } }) => `Finding ${id}${inner ? " (uses inner parts of the library)" : ""}\nscript:\n${cut(script, 1500)}${checked ? "" : `\nwith x = ${x}`}\nbefore: ${old}\nafter: ${now}${also.length > 0 ? `\nalso changed for: ${also.map((one) => cut(one, 120)).join("  and  ")}` : ""}`);
-        return ravens.ask("muninn-judge", `${pullText}\n\n${cut(describeContext({ ...context, tests: [], imports: {} }), 12_000)}${decisions}\n\n# Findings\n${list.join("\n\n")}`, judgeSchema, traceOf("muninn-judge", run));
+        return ravens.ask("muninn-judge", `${pullText}\n\n${cut(describeContext({ ...context, tests: [], imports: {} }), 12_000)}${decisions}\n\n# Findings\n${list.join("\n\n")}`, judgeSchema, under(run));
       });
       return { judged: judged.length };
     };
@@ -306,12 +309,19 @@ export async function runReview(folder: ReviewFolder, options: ReviewOptions): P
       ],
     });
     const file = join(folder.path, "checkpoint.json");
+    // The runtime sends every event to Future AGI by itself when the keys are set. This only notes the steps' span ids.
+    const sink = new InMemoryTraceSink();
+    const keep = sink.record.bind(sink);
+    sink.record = (event) => {
+      if (event.kind === "tool.started") stepSpans.set(String(event.data.callId), hex(traceEventSpanId(event), 16));
+      return keep(event);
+    };
     const runner = new AgentWorkflowRunner({
-      runtime: new OmegaRuntime({ tools, providers: new ProviderRegistry() }), agents: [], journal: false,
+      runtime: new OmegaRuntime({ tools, providers: new ProviderRegistry(), trace: sink }), agents: [], journal: false,
       // The runner waits for this, so each checkpoint is on disk before the next round starts.
       onEvent: (event) => { if (event.kind === "workflow.checkpointed") writeWhole(file, JSON.stringify(event.checkpoint)); },
     });
-    const input = { input: { review: folder.id }, ...(options.answer ? { metadata: { workflowResumes: { maintainer: options.answer as never } } } : {}) };
+    const input = { input: { review: folder.id }, traceParent: trace, ...(options.answer ? { metadata: { workflowResumes: { maintainer: options.answer as never } } } : {}) };
     const checkpoint = existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as AgentWorkflowCheckpoint) : undefined;
     const run = checkpoint ? await runner.resume(workflow, input, { checkpoint }) : await runner.run(workflow, input);
     if (run.status === "failed") throw new Error(failureOf(run.output));

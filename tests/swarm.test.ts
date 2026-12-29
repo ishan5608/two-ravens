@@ -1,0 +1,115 @@
+import assert from "node:assert/strict";
+import { rmSync } from "node:fs";
+import { after, before, test } from "node:test";
+import { Comparison } from "../src/comparison.ts";
+import { readContext } from "../src/context.ts";
+import { reduce } from "../src/flock.ts";
+import { Swarm, effectOf, group, pick, type Difference, type Outcome, type Trial, type TrialResult } from "../src/swarm.ts";
+import { library } from "./library.ts";
+
+const { root, repo } = library();
+let comparison: Comparison;
+let swarm: Swarm;
+before(() => {
+  comparison = new Comparison(repo, "HEAD~1", "HEAD");
+  swarm = new Swarm({ dirs: comparison.dirs, image: comparison.image, places: comparison.places });
+});
+after(() => {
+  comparison.close();
+  rmSync(root, { recursive: true, force: true });
+});
+const trial = (code: string, id = 1): Trial => ({ id, name: `t${id}`, code });
+const fly = async (code: string, vary?: number): Promise<TrialResult> => (await swarm.fly([trial(code)], vary))[0];
+const CALL = (inputs: string) => `from shapes import double\nINPUTS = ${inputs}\ndef run(x):\n    n, times = x\n    return double(n, times)\n`;
+
+test("one ordinary input is enough to find the None that nobody wrote", async () => {
+  const result = await fly(CALL("[(4, 1)]"));
+  const [worst] = group(result);
+  assert.equal(worst.effect, "breaks");
+  assert.equal(worst.example.x, "(None, 1)");
+  assert.deepEqual([worst.example.old.text, worst.example.new.type], ["0", "TypeError"]);
+  assert.ok(result.flights.length > 20);
+});
+test("a list that is made longer finds a limit", async () => {
+  const result = await fly("from shapes import size\nINPUTS = [list(range(9))]\ndef run(x):\n    return size(x), size([str(i) for i in range(len(x or []) * 20)])\n");
+  assert.ok(group(result).some(({ example }) => example.old.text !== example.new.text));
+});
+test("both versions get the same inputs, twice in a row", async () => {
+  const [a, b] = [await fly(CALL("[(4, 1), ([1, 2], 3), ('ab', 2.5)]")), await fly(CALL("[(4, 1), ([1, 2], 3), ('ab', 2.5)]"))];
+  assert.deepEqual(a.flights.map(({ x }) => x), b.flights.map(({ x }) => x));
+});
+test("one input can't disturb the next", async () => {
+  const { flights } = await fly("import shapes\nINPUTS = [1, 2, 3]\ndef run(x):\n    shapes.count = getattr(shapes, 'count', 0) + 1\n    return shapes.count\n", 0);
+  assert.deepEqual(flights.map(({ old }) => old.text), ["1", "1", "1"]);
+});
+test("an input that hangs or crashes stops only itself", async () => {
+  const { flights } = await fly("import os, time\nINPUTS = ['hang', 'crash', 'fine']\ndef run(x):\n    if x == 'hang': time.sleep(60)\n    if x == 'crash': os.abort()\n    return x\n", 0);
+  assert.deepEqual(flights.map(({ old }) => old.kind), ["timeout", "crashed", "returned"]);
+});
+test("a trial can't hide an error by catching it", async () => {
+  const { flights, code } = await fly("from shapes import double\nINPUTS = [None]\ndef run(x):\n    try:\n        return double(x)\n    except Exception:\n        return 'fine'\n", 0);
+  assert.equal(flights[0].new.type, "TypeError");
+  assert.doesNotMatch(code!, /except/);
+});
+test("showing an input doesn't use it up, and lazy results are read to the end", async () => {
+  const { flights } = await fly("INPUTS = [iter([1, 2])]\ndef run(x):\n    return (n * 2 for n in x)\n", 0);
+  assert.equal(flights[0].old.text, "iterator[2, 4]");
+});
+test("the network is off, the disk is read-only and secrets aren't there", async () => {
+  const { flights } = await fly("import os, socket\nINPUTS = ['net', 'disk', 'env']\ndef run(x):\n    if x == 'net': return socket.create_connection(('1.1.1.1', 53), 1)\n    if x == 'disk': return open('/repo/new.txt', 'w')\n    return [name for name in os.environ if ('KEY' in name or 'TWO_RAVENS' in name) and name != 'GPG_KEY']\n", 0);
+  assert.deepEqual(flights.map(({ old }) => old.type ?? old.text), ["OSError", "OSError", "[]"]);
+});
+test("results that change from run to run are not confirmed", async () => {
+  const trials = [trial("import random, time\nINPUTS = [1]\ndef run(x):\n    return time.time_ns()\n"), trial(CALL("[(None, 1)]"), 2)];
+  const found = (await swarm.fly(trials, 0)).flatMap(group);
+  assert.deepEqual((await swarm.confirm(trials, found, 0)).map(({ trial: id }) => id), [2]);
+});
+test("examples get smaller, and the short script shows the same", async () => {
+  const trials = [trial("from shapes import size\nimport json\nINPUTS = [[list(range(300)), 'some text']]\ndef run(x):\n    items, note = x\n    return size(items)\n")];
+  const [small] = await swarm.shrink(trials, group((await swarm.fly(trials, 0))[0]).slice(0, 1), 0);
+  assert.ok(small.example.x.length < 1000);
+  const { script, old, new: now } = (await swarm.scripts(trials, [small])).get(small)!;
+  assert.match(script, /^from shapes import size\n/);
+  assert.doesNotMatch(script, /INPUTS|json|def run/);
+  assert.notEqual(old.printed, now.printed);
+});
+test("knows which changed lines ran, also behind a private name", async () => {
+  const context = await readContext(comparison);
+  const name = context.changed.find((item) => item.name === "Box._name")!;
+  assert.equal(name.public, false);
+  assert.deepEqual(name.entries?.map((entry) => entry.name), ["Box.show"]);
+  assert.match(context.usage, /double\(4\)/);
+  assert.match(context.tests[0].code, /test_double/);
+  const report = reduce(await fly("from shapes import Box\nINPUTS = [' a ']\ndef run(x):\n    return Box(x).show()\n", 0));
+  assert.deepEqual([report.reached.length, report.marks], [1, "s"]);
+});
+test("a trial that doesn't load says why", async () => {
+  assert.match((await fly("from shapes import nothing\nINPUTS = [1]\ndef run(x):\n    return x\n")).problem!, /ImportError/);
+});
+
+const returned = (text: string): Outcome => ({ kind: "returned", text });
+test("names what happened to a caller", () => {
+  const cases: [Outcome, Outcome, string | undefined][] = [
+    [returned("1"), returned("1"), undefined],
+    [returned("1"), { kind: "raised", type: "TypeError", text: "" }, "breaks"],
+    [returned("1"), { kind: "timeout" }, "hangs"],
+    [{ kind: "raised", type: "KeyError", text: "" }, returned("1"), "works now"],
+    [{ kind: "raised", type: "KeyError", text: "" }, { kind: "raised", type: "ValueError", text: "" }, "error type"],
+    [{ kind: "raised", type: "KeyError", text: "a" }, { kind: "raised", type: "KeyError", text: "b" }, "message"],
+    [returned("['a', 'b', 'b']"), returned("['a', 'b']"), "loses"],
+    [returned("['a']"), returned("['a', 'b']"), "adds"],
+    [returned("['a', 'b']"), returned("['b', 'a']"), "order"],
+    [returned("['a', 'b']"), returned("('a', 'b')"), "shape"],
+    [returned("0.30000000000000004"), returned("0.3"), "rounding"],
+    [returned("('filterfalse', 1)"), returned("('generator', 1)"), "message"],
+    [returned("1"), { ...returned("1"), printed: "x" }, "side effect"],
+  ];
+  for (const [old, now, effect] of cases) assert.equal(effectOf(old, now), effect, JSON.stringify([old, now]));
+});
+test("picks every kind of difference before a second one of the same kind", () => {
+  const make = (trialId: number, effect: Difference["effect"], places: number[]): Difference => ({ trial: trialId, effect, count: 1, inputs: [0], others: [], example: { index: 0, origin: "given", x: "1", old: returned("1"), new: returned("2"), places } });
+  const many = Array.from({ length: 20 }, (_, i) => make(i, "value", [0]));
+  const picked = pick([...many, make(30, "breaks", [1]), make(31, "message", [1])], 6);
+  assert.equal(picked[0].effect, "breaks");
+  assert.equal(picked.length, 5); // four of the common kind, and wording never
+});
