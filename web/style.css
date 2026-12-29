@@ -1,17 +1,20 @@
 @font-face{font-family:"Schibsted Grotesk";src:url(fonts/schibsted-grotesk.woff2) format("woff2");font-weight:400 900;font-display:swap}
 @font-face{font-family:"JetBrains Mono";src:url(fonts/jetbrains-mono.woff2) format("woff2");font-weight:400 700;font-display:swap}
+/* "Raven Omen Light": fog, bone, ink, dried blood, old brass. "Raven Omen": near-black, bone, blood red, tarnished gold.
+   Red is what the two versions disagree on, and the main action. Brass is what holds: shown promises, saved steps. */
 :root{color-scheme:light dark;
-  --snow:light-dark(#fff,#0c0f11);--field:light-dark(#eceff0,#161b1e);--ink:light-dark(#101416,#f1f3f1);--soft:light-dark(#545e63,#a3adb1);
-  --line:light-dark(#ccd3d5,#2f383c);--berry:light-dark(#c40f2e,#ff5468);--onberry:light-dark(#fff,#14060a);--code:light-dark(#f4f6f6,#12171a)}
+  --snow:light-dark(#e9e6df,#07070a);--field:light-dark(#f5f3ee,#131218);--ink:light-dark(#17141c,#d6d2c8);--soft:light-dark(#57535f,#8b8794);
+  --berry:light-dark(#9b111e,#e5383b);--onberry:light-dark(#f5f3ee,#07070a);--brass:light-dark(#6e5618,#b59a57);--onbrass:light-dark(#f5f3ee,#07070a);
+  --line:color-mix(in srgb,var(--ink) 20%,var(--snow));--code:var(--field)}
 *{box-sizing:border-box;min-width:0}
 [hidden]{display:none!important}
 body{margin:0;background:var(--snow);color:var(--ink);font:400 17px/1.5 "Schibsted Grotesk",system-ui,sans-serif;overflow-x:clip}
 header,#top,#found,#rest{padding-inline:max(4vw,16px)}
 button,input,select{font:inherit;color:inherit}
-button{white-space:nowrap;min-height:44px;padding:0 20px;border:2px solid var(--ink);background:var(--ink);color:var(--snow);font-weight:600;cursor:pointer;border-radius:3px}
-button.quiet{background:none;color:var(--ink)}
+button{white-space:nowrap;min-height:44px;padding:0 20px;border:2px solid var(--berry);background:var(--berry);color:var(--onberry);font-weight:600;cursor:pointer;border-radius:3px}
+button.quiet{background:none;border-color:var(--ink);color:var(--ink)}
 button:disabled{opacity:.45;cursor:default}
-:focus-visible{outline:3px solid var(--berry);outline-offset:2px}
+:focus-visible{outline:3px solid var(--brass);outline-offset:2px}
 
 header{display:flex;flex-wrap:wrap;align-items:center;gap:12px 28px;padding-block:14px;border-bottom:1px solid var(--line)}
 .name{display:flex;align-items:center;gap:10px;color:inherit;text-decoration:none;font-weight:800;font-size:20px}
@@ -19,7 +22,7 @@ header{display:flex;flex-wrap:wrap;align-items:center;gap:12px 28px;padding-bloc
 #ask{display:flex;flex:1 1 420px;gap:8px}
 #ask button{flex:none}
 #ask label{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
-input,select{min-height:44px;padding:0 12px;border:2px solid var(--line);border-radius:3px;background:var(--snow);width:100%}
+input,select{min-height:44px;padding:0 12px;border:2px solid var(--soft);border-radius:3px;background:var(--field);width:100%}
 .past{display:flex;align-items:center;gap:8px;color:var(--soft);font-size:15px;white-space:nowrap}
 .past select{max-width:230px}
 
@@ -68,7 +71,7 @@ h2{margin:0 0 16px;font-size:26px;font-weight:800;letter-spacing:-.012em;line-he
 #promises>li:first-child,.surprise:first-child{border-top:3px solid var(--ink)}
 blockquote{margin:0 0 10px;font-size:20px;line-height:1.32;font-weight:500;overflow-wrap:anywhere}
 .stamp{display:inline-block;padding:3px 10px;margin:0 0 8px;font-size:15px;font-weight:700;border:2px solid var(--ink);border-radius:3px}
-.kept .stamp{background:var(--ink);color:var(--snow)}
+.kept .stamp{background:var(--brass);border-color:var(--brass);color:var(--onbrass)}
 .broken .stamp{background:var(--berry);border-color:var(--berry);color:var(--onberry)}
 .quietly .stamp{border-color:var(--line);color:var(--soft);font-weight:600}
 .why{margin:0 0 10px;color:var(--soft)}
@@ -84,7 +87,7 @@ pre{margin:0 0 10px;padding:14px 16px;background:var(--code);border:1px solid va
 .options{display:flex;flex-wrap:wrap;gap:8px;border:0;margin:0;padding:0}
 .options label{display:flex;align-items:center;min-height:44px;padding:0 16px;border:2px solid var(--line);border-radius:3px;cursor:pointer;font-weight:600}
 .options label:has(:checked){border-color:var(--ink);background:var(--ink);color:var(--snow)}
-.options label:has(:focus-visible){outline:3px solid var(--berry);outline-offset:2px}
+.options label:has(:focus-visible){outline:3px solid var(--brass);outline-offset:2px}
 .options input[type=radio]{position:absolute;opacity:0;width:1px;height:1px;min-height:0}
 .reason{margin-top:10px}
 #decide{display:flex;flex-wrap:wrap;align-items:center;gap:12px;border-top:3px solid var(--ink);padding-top:18px}
@@ -97,8 +100,8 @@ pre{margin:0 0 10px;padding:14px 16px;background:var(--code);border:1px solid va
 #steps{display:flex;flex-wrap:wrap;gap:6px;list-style:none;margin:0;padding:0}
 #steps li{padding:3px 9px;border:1px solid var(--line);border-radius:3px}
 #stepnote{margin:12px 0 0}
-#steps .saved{border-color:var(--ink);color:var(--ink)}
-#steps .kept{background:var(--ink);border-color:var(--ink);color:var(--snow)}
+#steps .saved{border-color:var(--brass);color:var(--brass)}
+#steps .kept{background:var(--brass);border-color:var(--brass);color:var(--onbrass)}
 dialog{width:min(900px,94vw);max-height:86vh;border:2px solid var(--ink);border-radius:4px;background:var(--snow);color:var(--ink);padding:22px 26px}
 dialog::backdrop{background:rgb(0 0 0/.55)}
 dialog form{display:flex;justify-content:space-between;align-items:start;gap:16px}
