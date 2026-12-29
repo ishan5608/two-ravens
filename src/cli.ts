@@ -44,7 +44,7 @@ function print(event: ReviewEvent): void {
 export async function work(folder: ReviewFolder, answer?: MaintainerAnswer): Promise<void> {
   const { start } = folder;
   const pull = start.pull ? parsePullRequest(start.pull) : undefined;
-  const provider = createLadder(undefined, (text) => folder.emit("say", { text }));
+  const provider = createLadder((text) => folder.emit("say", { text }));
   const store = decisionsOf(start.project);
   await runReview(folder, {
     provider, checkWording: futureAgiChecker(), ...(answer ? { answer } : {}), remember: (decision) => store.add(decision),

@@ -14,6 +14,7 @@
     "decide": "node src/cli.ts decide",
     "memory": "node src/cli.ts memory",
     "record": "node src/record.ts",
+    "traffic": "node src/lanes.ts",
     "radar": "node src/radar.ts",
     "blind": "node src/blind.ts",
     "blind:fetch": "node src/blind.ts --fetch",

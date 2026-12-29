@@ -542,11 +542,12 @@ function paneStopped(now) {
     el("div", { className: "lines" }, stages().map((stage) => stageRow(stage, true))),
   ];
 }
-/** The free limits come back at midnight in California. Nobody should have to work out when that is. */
+/** When the first model has free requests again. The check says so itself. Older ones only named midnight in California. */
 function pausedUntil() {
-  if (!/midnight Pacific/.test(S.failed ?? "")) return undefined;
-  const back = new Date(Math.ceil(Date.now() / 3_600_000) * 3_600_000);
-  while (back.toLocaleString("en-GB", { timeZone: "America/Los_Angeles", hour: "2-digit" }) !== "00") back.setTime(back.getTime() + 3_600_000);
+  const said = /Go on after (\d{4}-\d\d-\d\dT[\d:.]+Z)/.exec(S.failed ?? "")?.[1];
+  if (!said && !/midnight Pacific/.test(S.failed ?? "")) return undefined;
+  const back = said ? new Date(said) : new Date(Math.ceil(Date.now() / 3_600_000) * 3_600_000);
+  while (!said && back.toLocaleString("en-GB", { timeZone: "America/Los_Angeles", hour: "2-digit" }) !== "00") back.setTime(back.getTime() + 3_600_000);
   return back.toLocaleString("en-GB", { hour: "2-digit", minute: "2-digit" });
 }
 

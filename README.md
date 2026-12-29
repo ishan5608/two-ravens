@@ -12,7 +12,7 @@ Give it a link to a Python pull request on GitHub. Stop it whenever you like: it
 
 ## Run it
 
-Needs Node 22.18+, git, Docker, and a free Gemini API key.
+Needs Node 22.18+, git, Docker, and a free Gemini API key. A free Groq key (`GROQ_API_KEY`) adds more models.
 
 ```bash
 git clone https://github.com/ishan5608/two-ravens && cd two-ravens
@@ -68,6 +68,12 @@ only after five seconds in which `U` takes them back.
 
 The controls float on glass and the evidence lies on plain cards, after Apple's Liquid Glass. Chrome and Edge also bend what
 lies behind the glass. Other browsers only blur it.
+
+## Free models, used in full
+
+Every free model has limits a minute and a day. `src/traffic.ts` keeps one logbook of them for all running checks. Small
+questions go to the models that only take small ones, large ones to the rest, and a model that refuses is left alone for as
+long as it asks. When all are used up, the check pauses and says when to carry on. `npm run traffic` shows who is free.
 
 ## Why it can't bluff
 
