@@ -7,7 +7,7 @@ export const COLOURS = ["rd", "rk", "rw", "rf", "rr", "rb", "rc", "rb"];
 const LEGS = 7;
 const EYE = 8;
 const FEATHER = "M3 0h1v2h1v3h-1v3h-1v2h-1v-3h-1v-3h1v-2h1z";
-const LETTER = "M42 20h7v5h-7z";
+const LETTER = "M40 18h8v5h-8zM40 18l4 3 4-3";
 
 const node = (tag, attributes, ...children) => {
   const one = document.createElementNS(SVG, tag);
