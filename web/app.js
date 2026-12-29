@@ -183,7 +183,11 @@ function update() {
 function derive(now) {
   S.marks = marksOf(S.trials, S.report ? ownersOf(S.report, S.settled, S.trials) : undefined);
   S.of = new Map();
-  S.marks.owner.forEach((owner, i) => { if (owner) S.of.set(owner, [...(S.of.get(owner) ?? []), i]); });
+  S.marks.owner.forEach((owner, i) => {
+    if (!S.of.has(owner)) S.of.set(owner, []);
+    S.of.get(owner).push(i);
+  });
+  S.of.delete(0); // the inputs that belong to nothing
   arrange(now);
   if (now === "done" && !S.sel) {
     const [first] = undecided();
@@ -602,6 +606,11 @@ function drawFooter(now) {
       actions = [action("Try again", "", deliver, true)];
     } else if (!isOver() && S.sel?.kind === "finding" && !mine) {
       actions = [action("Skip", "S", () => decide("skip")), action("Intended", "I", () => decide("intended")), action("Comment", "C", write, true)];
+    } else if (!isOver() && rest.length === 0 && S.choices.size > 0) {
+      // Decided, but the page was closed or loaded again before anything went out.
+      words = "Everything is decided. Nothing is sent yet.";
+      undo = true;
+      actions = [action(decisions("comment").length > 0 && S.start.pull ? "Post the comment" : "Save the decisions", "", () => { countDown(); refresh("view"); }, true)];
     } else {
       if (mine && !isOver()) actions.push(action("Change decision", "U", () => reopen(S.sel.id)));
       if (rest.length > 0 && !isOver()) {
@@ -860,21 +869,21 @@ function show(id, isNew = false) {
 async function replay(name) {
   replaying = name;
   const { start, events } = await (await fetch(`replays/${encodeURIComponent(name)}.json`)).json();
-  S = Object.assign(blank(), { start, caughtUp: true });
+  S = Object.assign(blank(), { start });
   $("link").value = start.pull ?? "";
   const mine = S;
   refresh("data");
   for (const [i, event] of events.entries()) {
     const gap = i === 0 ? 0 : Math.min(1200, event.t - events[i - 1].t);
     if (gap > 15) await new Promise((resolve) => setTimeout(resolve, gap));
-    if (event.type === "worker" && event.resumed) {
+    if (event.type === "worker" && event.resumed && i > 0) {
       // The moment the process was killed left no event of its own.
       S.pid = undefined;
       refresh("data");
       await new Promise((resolve) => setTimeout(resolve, 2800));
     }
     if (S !== mine) return;
-    if (event.type === "worker") S.pid = event.pid;
+    if (event.type === "worker") Object.assign(S, { pid: event.pid, caughtUp: true });
     happen(event);
     refresh("data");
   }

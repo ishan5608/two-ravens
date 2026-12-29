@@ -59,6 +59,7 @@ test("takes printed results apart at their own commas", () => {
   for (const cutOff of ["(1, 2", "('a, 1)", "(1) + (2)", "plain", "[1, 2…"]) assert.equal(itemsOf(cutOff), undefined, cutOff);
   const script = "x = 1\nprint((list(a), list(b)))";
   assert.deepEqual(rowsOf("([0], [1])", "([0], [])", script), [[{ label: "list(a)", text: "[0]", changed: false }, { label: "list(b)", text: "[1]", changed: true }], [{ label: "list(a)", text: "[0]", changed: false }, { label: "list(b)", text: "[]", changed: true }]]);
+  assert.deepEqual(rowsOf("(2, [5])", "(1, [5])", "def run(x):\n    calls, a = x\n    return calls, list(a)")[0].map(({ label }: { label: string }) => label), ["calls", "list(a)"]);
   assert.deepEqual(rowsOf("([0], [1])", "raised TypeError: no", script)[1], [{ label: "raises", text: "TypeError: no", changed: true }]);
   assert.deepEqual(callsOf("import a\nx = 1\nprint(a.b(x))"), ["x = 1", "a.b(x)"]);
   assert.deepEqual(callsOf("import a\ndef run(x):\n    p, q = a.split(x)\n    return list(p), list(q)\n\nprint(run((None, 1)))"), ["x = (None, 1)", "p, q = a.split(x)"]);

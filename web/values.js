@@ -35,12 +35,11 @@ export function itemsOf(text) {
   return { kind: whole[0], items: found };
 }
 
-/** What a script prints at the end, as the author wrote it: labels for the parts of its result. */
+/** What a script prints at the end, or what a trial's run(x) returns, as the author wrote it: labels for the parts of the result. */
 export function labelsOf(script = "") {
   const lines = script.trim().split("\n");
   const last = /^print\(([\s\S]*)\)$/.exec(lines.at(-1) ?? "")?.[1];
-  if (last === undefined) return [];
-  const source = /^run\(/.test(last) ? /^\s+return (.+)$/.exec(lines.findLast((line) => /^\s+return /.test(line)) ?? "")?.[1] : last;
+  const source = last === undefined || /^run\(/.test(last) ? /^\s+return (.+)$/.exec(lines.findLast((line) => /^\s+return /.test(line)) ?? "")?.[1] : last;
   if (!source) return [];
   return itemsOf(source.startsWith("(") && itemsOf(source) ? source : `(${source})`)?.items.map(({ text }) => text) ?? [];
 }

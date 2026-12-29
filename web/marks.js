@@ -106,12 +106,10 @@ const across = (widths) => widths.reduce((all, one) => all + one, 0) + GAP * (wi
 
 /** The fewest lines in which every search has room for its marks and its label. Smaller marks when there are too many. */
 function fit(groups, width, least, atLeast, live) {
-  const weights = groups.map((group) => group.trials.length || (group.id === "huginn-closer" ? 3 : 0));
-  const total = weights.reduce((all, one) => all + one, 0) || 1;
-  const spare = width - across(least);
+  const spare = (width - across(least)) / groups.length;
   for (const size of SIZES) {
-    // While inputs come in, a search keeps its place: the room is shared out by the number of trials.
-    const fixed = live ? least.map((one, i) => Math.floor((one + (spare * weights[i]) / total) / size.cell) * size.cell) : undefined;
+    // While inputs come in, every search keeps its place, from the first moment on.
+    const fixed = live ? least.map((one) => Math.floor((one + spare) / size.cell) * size.cell) : undefined;
     for (let rows = atLeast; rows <= size.most || size === SIZES.at(-1); rows++) {
       const wanted = groups.map((group) => Math.ceil(group.n / rows) * size.cell);
       const widths = fixed ?? wanted.map((one, i) => Math.max(one, least[i]));
