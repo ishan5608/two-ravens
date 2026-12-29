@@ -61,7 +61,8 @@ for (const killAt of [0, 1, 2, 5, 9, 10, 12, 13, 15, 17]) {
     const again = readFileSync(log, "utf8").trim().split("\n").filter(Boolean);
     const ROLES: Record<string, string> = { "huginn-values": "odd values", "huginn-removed": "removed lines", "huginn-sizes": "sizes and limits", "huginn-state": "state and copies", "huginn-mixes": "combinations", "huginn-texts": "text in pieces", "muninn-reads": "reads", "huginn-closer": "closer", "muninn-judge": "judge" };
     for (const step of before) if (ROLES[step]) assert.ok(!again.includes(ROLES[step]), `${step} was asked again`);
-    assert.ok(calls.length > 0 || killAt < 2);
+    // The first two steps, making it run and reading the code, need no agent.
+    assert.ok(calls.length > 0 || killAt < 3);
   });
 }
 
