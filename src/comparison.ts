@@ -50,6 +50,8 @@ export class Comparison {
   readonly docs: string;
   /** The message of the newest commit, used when there is no pull request description. */
   readonly message: string;
+  /** When the change was made. */
+  readonly date: Date;
   readonly #work: string;
   readonly dirs: Record<Side, string>;
   #environment?: Environment;
@@ -58,6 +60,7 @@ export class Comparison {
   constructor(repo: string, baseRef: string, headRef: string, work?: string) {
     this.baseSha = resolveCommit(repo, baseRef);
     this.headSha = resolveCommit(repo, headRef);
+    this.date = new Date(git(repo, "log", "-1", "--format=%cI", this.headSha).toString().trim());
     this.message = git(repo, "log", "-1", "--format=%B", this.headSha).toString().trim();
     const diff = (context: number) =>
       git(repo, "-c", "core.quotePath=false", "diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--src-prefix=a/", "--dst-prefix=b/", `-U${context}`, this.baseSha, this.headSha, ...CODE_ONLY).toString();
@@ -84,7 +87,7 @@ export class Comparison {
 
   /** Finds out what the project needs to run, and installs it. Without this, trials see Python's standard library only. */
   async prepare(say?: (line: string) => void): Promise<Environment> {
-    return (this.#environment = await prepareEnvironment(this.dirs, [...new Set(this.places.map(({ path }) => path))], say));
+    return (this.#environment = await prepareEnvironment(this.dirs, [...new Set(this.places.map(({ path }) => path))], say, this.date));
   }
 
   /** The same, with what an earlier process of this review found out. */
@@ -95,6 +98,11 @@ export class Comparison {
 
   get image(): string {
     return this.#environment?.image ?? IMAGE;
+  }
+
+  /** The Python that has the installed packages. */
+  get python(): string {
+    return this.#environment?.python ?? "python";
   }
 
   /** Folders of the repository that imports start from. */

@@ -7,6 +7,7 @@ import ast
 import builtins
 import collections
 import copy
+import datetime
 import enum
 import inspect
 import io
@@ -16,8 +17,10 @@ import os
 import random
 import re
 import select
+import shutil
 import signal
 import sys
+import tempfile
 import time
 import types
 import warnings
@@ -28,10 +31,50 @@ LOAD_SECONDS = 12.0
 FLIGHT_SECONDS = 40.0  # for all trials together
 
 
+# ---------- the same world for both versions ----------
+def same_world(folder):
+    """Random numbers, ids and names of temporary files come out the same on both versions. Otherwise every result that
+    shows one looks like a difference, and a real difference can hide behind it."""
+    dice = random.Random(11)
+    seed = random.Random.seed
+    random.Random.seed = lambda self, a=None, version=2: seed(self, 11 if a is None else a, version)
+    random.seed = random._inst.seed
+    random.seed(11)
+    os.urandom = random._urandom = dice.randbytes
+    tempfile._name_sequence = iter(lambda: "".join(dice.choices("abcdefghijklmnopqrstuvwxyz", k=8)), None)
+    if "numpy.random" in sys.modules:
+        sys.modules["numpy.random"].seed(11)
+    os.makedirs(folder, exist_ok=True)
+    os.chdir(folder)
+    tempfile.tempdir = folder
+    os.environ.update(TMPDIR=folder, HOME=folder)
+
+
+STARTED = time.time()
+
+
+def timeless(text):
+    """Moments close to now become "now": the two versions never run at exactly the same time."""
+    def day(match):
+        try:
+            near = abs((datetime.date(*map(int, match.groups()[:3])) - datetime.date.fromtimestamp(STARTED)).days) <= 1
+        except ValueError:
+            near = False
+        return "<now>" if near else match.group()
+
+    def second(match):
+        value = float(match.group())
+        return "<now>" if abs((value / 1000 if value > 1e11 else value) - STARTED) < 86400 else match.group()
+
+    text = re.sub(r"datetime\.datetime\((\d{4}), (\d+), (\d+)(?:, \d+)*(?:, tzinfo=[^()]*(?:\([^()]*\))?)?\)", day, text)
+    text = re.sub(r"\b(\d{4})-(\d\d)-(\d\d)[T ]\d\d:\d\d(?::\d\d(?:[.,]\d+)?)?(?:Z|[+-]\d\d:?\d\d)?", day, text)
+    return re.sub(r"(?<![\w.])1[5-9]\d{8}(?:\d{3})?(?:\.\d+)?(?![\w])", second, text)
+
+
 # ---------- showing values ----------
 def clean(text):
     # Memory addresses change on every run and say nothing about behaviour.
-    text = re.sub(r"\b0x[0-9a-fA-F]{6,}", "0x…", text)
+    text = timeless(re.sub(r"\b0x[0-9a-fA-F]{6,}", "0x…", text))
     return text if len(text) <= MAX_TEXT else text[:MAX_TEXT] + f"… ({len(text)} characters)"
 
 
@@ -344,8 +387,12 @@ def tracer(places, reached):
     return on_call
 
 
-def attempt(run, item, places):
-    """What one input does. The result is read to the end inside the trace, so lazy code runs too."""
+def attempt(run, item, places, home, folder, files=()):
+    """What one input does, in a folder of its own. The result is read to the end inside the trace, so lazy code runs too."""
+    same_world(folder)
+    for name in files:  # what the trial made while it was loaded
+        source_path = os.path.join(home, name)
+        (shutil.copytree if os.path.isdir(source_path) else shutil.copy2)(source_path, os.path.join(folder, name))
     before, reached, out = safe_repr(item), set(), io.StringIO()
     result = {}
     sys.stdout = sys.stderr = out
@@ -459,7 +506,7 @@ def script(spec, emit):
 
     emit({"trial": spec["id"], "load": {"kind": "ok"}, "given": 1, "total": 1, "code": code})
     started = time.monotonic()
-    answer = forked(lambda: attempt(run, 0, {}), 10)
+    answer = forked(lambda: attempt(run, 0, {}, "/tmp", f"/tmp/example{spec['id']}"), 10)
     emit({"trial": spec["id"], "input": 0, "origin": "given", "x": spec["script"], "outcome": answer[0] if isinstance(answer, list) else answer, "places": [], "ms": round((time.monotonic() - started) * 1000)})
 
 
@@ -470,7 +517,8 @@ def trial(job, spec, emit):
     places = {}
     for index, path, start, count in job["places"]:
         places.setdefault("/repo/" + path, []).append((index, start, count))
-    random.seed(0)
+    home = f"/tmp/trial{spec['id']}"
+    same_world(home)
     signal.signal(signal.SIGALRM, lambda *_: (_ for _ in ()).throw(TimeoutError("loading took too long")))
     signal.setitimer(signal.ITIMER_REAL, LOAD_SECONDS)
     namespace = {"__name__": "two_ravens_trial", "TextSubclass": TextSubclass, "OneShot": OneShot}
@@ -507,6 +555,7 @@ def trial(job, spec, emit):
             chosen = set(chosen)
             inputs = [entry for entry in inputs if entry[0] in chosen]
     emit({"trial": spec["id"], "load": {"kind": "ok"}, "given": len(given), "total": len(inputs), **({"code": code} if code else {})})
+    files = os.listdir(home)
     share = FLIGHT_SECONDS * job.get("parallel", 4) / max(len(job["trials"]), job.get("parallel", 4))
     stop = time.monotonic() + share
     for index, origin, item in inputs:
@@ -516,7 +565,9 @@ def trial(job, spec, emit):
         plain = source(item, namespace)
         text = plain if plain is not None and len(plain) <= MAX_TEXT else safe_repr(item)
         started = time.monotonic()
-        answer = forked(lambda: attempt(run, item, places), spec.get("seconds", INPUT_SECONDS))
+        folder = os.path.join(home, f"input{index}")
+        answer = forked(lambda: attempt(run, item, places, home, folder, files), spec.get("seconds", INPUT_SECONDS))
+        shutil.rmtree(folder, ignore_errors=True)
         outcome, reached = answer if isinstance(answer, list) else (answer, [])
         emit({"trial": spec["id"], "input": index, "origin": origin, "x": text, "plain": plain is not None, "outcome": outcome, "places": reached, "ms": round((time.monotonic() - started) * 1000)})
 

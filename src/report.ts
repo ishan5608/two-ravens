@@ -68,6 +68,7 @@ export function headlineOf(promises: PromiseResult[], surprises: Surprise[], inp
   const testable = promises.filter(({ kind }) => kind === "changes");
   const things = (count: number) => (count === 1 ? "one thing" : `${count} things`);
   if (inputs === 0) return { headline: "No input could run this change, so there is nothing to say about it.", mood: "open" };
+  if (loud.length > 0 && broken.some(({ kind }) => kind === "keeps")) return { headline: `Says nothing changes, but ${things(loud.length)} ${loud.length === 1 ? "does" : "do"}.`, mood: "bad" };
   if (loud.length > 0) return { headline: `${kept.length > 0 && broken.length === 0 ? "Does what it says, but also changes" : "Changes"} ${things(loud.length)} it doesn't mention.`, mood: "bad" };
   if (broken.length > 0) return { headline: "Doesn't do what it says.", mood: "bad" };
   const rest = open.length > 0 ? `Only ${open.length === 1 ? "a small change" : "small changes"} beyond that.` : `Nothing else found in ${inputs.toLocaleString("en")} inputs.`;

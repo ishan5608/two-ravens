@@ -4,7 +4,7 @@ import { availableParallelism, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Place, Side } from "./comparison.ts";
-import { dockerLines } from "./environment.ts";
+import { dockerLines, packages } from "./environment.ts";
 
 /** Both versions run at the same time, so each gets a bit less than half of this computer. */
 const CPUS = Math.max(2, Math.floor((availableParallelism() - 1) / 2));
@@ -158,7 +158,7 @@ export function kindsOf(differences: Difference[]): Map<string, Difference[]> {
 
 interface Spec { id: number; code: string; /** Makes a short script for this input instead of running the inputs. */ script?: string; /** Time for one input. */ seconds?: number; only?: number[]; shrink?: number[] }
 
-export interface SwarmSettings { /** Marks the containers, so that a resumed review can clear what the killed one left running. */ label?: string; dirs: Record<Side, string>; image: string; /** Folders that imports start from. */ roots?: string[]; places: Place[]; words?: string[]; numbers?: number[] }
+export interface SwarmSettings { /** Marks the containers, so that a resumed review can clear what the killed one left running. */ label?: string; dirs: Record<Side, string>; image: string; /** The Python in it that has the packages. */ python?: string; /** Folders that imports start from. */ roots?: string[]; places: Place[]; words?: string[]; numbers?: number[] }
 
 /** Runs trials on both versions. Each version has its own container, without network, secrets or a writable disk. */
 export class Swarm {
@@ -265,7 +265,7 @@ export class Swarm {
   }
 
   async #side(side: Side, specs: Spec[], vary: number, seed: number, found: Map<number, Loaded>, onInput: (trial: number, index: number) => void): Promise<void> {
-    const { dirs, image, places, roots, words = [], numbers = [] } = this.#settings;
+    const { dirs, image, python = "python", places, roots, words = [], numbers = [] } = this.#settings;
     const folder = mkdtempSync(join(tmpdir(), "two-ravens-job-"));
     const mark = `two-ravens:${randomBytes(12).toString("hex")}:`;
     let finished = false;
@@ -276,8 +276,8 @@ export class Swarm {
       await dockerLines([
         "run", "--rm", ...(this.#settings.label ? ["--label", this.#settings.label] : []), "--network", "none", "--read-only", "--tmpfs", "/tmp:size=64m", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
         "--user", "65534:65534", "--pids-limit", "256", "--memory", "1g", "--memory-swap", "1g", "--cpus", String(CPUS),
-        "--mount", `type=bind,src=${dirs[side]},dst=/repo,readonly`, "--mount", `type=bind,src=${folder},dst=/job,readonly`, "--mount", `type=bind,src=${RUNNER},dst=/swarm.py,readonly`,
-        "-e", `TWO_RAVENS_MARK=${mark}`, "-e", `PYTHONHASHSEED=${seed}`, "-e", "PYTHONDONTWRITEBYTECODE=1", "-w", "/tmp", image, "timeout", "-k", "2", "100", "python", "/swarm.py",
+        "--mount", `type=bind,src=${dirs[side]},dst=/repo,readonly`, "--mount", `type=bind,src=${folder},dst=/job,readonly`, "--mount", `type=bind,src=${RUNNER},dst=/swarm.py,readonly`, ...packages,
+        "-e", `TWO_RAVENS_MARK=${mark}`, "-e", `PYTHONHASHSEED=${seed}`, "-e", "PYTHONDONTWRITEBYTECODE=1", "-w", "/tmp", image, "timeout", "-k", "2", "100", python, "/swarm.py",
       ], 120_000, (line) => {
         if (!line.startsWith(mark)) return;
         const entry = JSON.parse(line.slice(mark.length));

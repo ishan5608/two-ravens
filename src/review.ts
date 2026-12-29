@@ -10,7 +10,7 @@ import { Comparison } from "./comparison.ts";
 import { describeContext, readContext, type Context } from "./context.ts";
 import { docker, type Environment } from "./environment.ts";
 import { LETTERS, describeOutcome, describeRound, describeUnreached, insideJob, readTrials, reduce, usesInnerParts, type TrialReport } from "./flock.ts";
-import { countVotes, describeClaims, describeInputs, fitSchema, judgeSchema, namesOnly, readPromises, type Judged, type Promises } from "./muninn.ts";
+import { countVotes, describeClaims, describeInputs, fitSchema, judgeSchema, namesOnly, ownWords, readPromises, type Judged, type Promises } from "./muninn.ts";
 import { Ravens, type TraceParent } from "./ravens.ts";
 import { headlineOf, markdown, type Evidence, type PromiseResult, type Report, type Surprise, type Wording } from "./report.ts";
 import { writeWhole, type ReviewFolder } from "./steps.ts";
@@ -68,11 +68,12 @@ export async function runReview(folder: ReviewFolder, options: ReviewOptions): P
     await comparison.restore(environment, say);
     // Better to say so now than to let the agents write trials that can't run.
     const loaded = [...new Set(Object.values(environment.modules))];
-    if (loaded.length === 0 || loaded.every((name) => environment.broken[name])) throw new Error(`The changed code can't be loaded here, so it can't be tested. ${loaded.length === 0 ? "It isn't in a place that Python can import from." : `${loaded[0]}: ${environment.broken[loaded[0]]}`}${environment.note ? ` ${environment.note}` : ""}`);
+    if (loaded.length === 0 || loaded.every((name) => /^(ImportError|ModuleNotFoundError|SyntaxError|Crash|TimeoutError)/.test(environment.broken[name] ?? ""))) throw new Error(`The changed code can't be loaded here, so it can't be tested. ${loaded.length === 0 ? "It isn't in a place that Python can import from." : `${loaded[0]}: ${environment.broken[loaded[0]]}`}${environment.note ? ` ${environment.note}` : ""}`);
     const context = await folder.once<Context>("context", () => readContext(comparison));
     folder.emit("context", { changed: context.changed.map(({ module, name, public: open }) => ({ name: `${module}.${name}`, public: open })), places: comparison.places, diff: cut(comparison.diff, 40_000), tests: context.tests.length });
-    const swarm = new Swarm({ label, dirs: comparison.dirs, image: comparison.image, roots: comparison.roots, places: comparison.places, words: context.words, numbers: context.numbers });
-    const pullText = `<pull_request_text>\n${start.description}\n</pull_request_text>`;
+    const swarm = new Swarm({ label, dirs: comparison.dirs, image: comparison.image, python: comparison.python, roots: comparison.roots, places: comparison.places, words: context.words, numbers: context.numbers });
+    const words = ownWords(start.description);
+    const pullText = `<pull_request_text>\n${words}\n</pull_request_text>`;
     const diffText = `<diff>\n${comparison.diff}\n</diff>`;
     const material = `${pullText}\n\n${diffText}\n\n${describeContext(context)}${describeBroken(environment)}`;
 
@@ -144,7 +145,7 @@ export async function runReview(folder: ReviewFolder, options: ReviewOptions): P
     }
     steps["muninn-promises"] = async (run) => {
       const promises = await folder.once<Promises>("muninn-promises", () => ravens.tell("muninn-promises", `${pullText}\n\n${comparison.docs ? `<documentation_changes>\n${comparison.docs}\n</documentation_changes>\n\n` : ""}${diffText}\n\n${describeContext(context)}`,
-        (reply) => readPromises(reply, `${start.description}\n${comparison.docs}`), "Reply with a JSON block with the claims first, exactly in the format from your instructions, then the trials.", under(run)));
+        (reply) => readPromises(reply, `${words}\n${comparison.docs}`), "Reply with a JSON block with the claims first, exactly in the format from your instructions, then the trials.", under(run)));
       folder.emit("promises", { claims: promises.claims, invented: promises.invented });
       return { claims: promises.claims.length };
     };
@@ -257,10 +258,12 @@ export async function runReview(folder: ReviewFolder, options: ReviewOptions): P
           return { id, title: wording === "replaced" ? plain : judged!.title, matters, input: judged?.input === "valid" ? "valid" : "odd", why: judged?.why ?? "", evidence, wording, ...(decision ? { decision } : {}) };
         }));
         const against = surprises.find(({ matters, decision }) => matters !== "low" && !decision);
-        const promises: PromiseResult[] = claims.map((claim) => {
+        // The promise that nothing changes is the first thing a maintainer wants to know about.
+        const promises: PromiseResult[] = [...claims].sort((a, b) => Number(b.whole ?? false) - Number(a.whole ?? false)).map((claim) => {
           if (claim.kind === "untestable") return { ...claim, verdict: "not tested", why: "" };
           // "Nothing changes" can be proven wrong by one input, and never proven right.
-          if (claim.kind === "keeps") return against ? { ...claim, verdict: "broken", why: `It does change something: ${against.title}`, evidence: against.evidence } : { ...claim, verdict: "kept", why: "No input showed otherwise." };
+          if (claim.kind === "keeps" && !against) return { ...claim, verdict: "kept", why: "No input showed otherwise." };
+          if (claim.kind === "keeps") return claim.whole ? { ...claim, verdict: "broken", why: `Something does change: ${against!.title}`, evidence: against!.evidence } : { ...claim, verdict: "not shown", why: "Something did change that it doesn't mention. Whether this promise covers that is for you to decide." };
           const shown = kept.find((one) => one.claim === claim.id);
           return shown ? { ...claim, verdict: "kept", why: "", evidence: shown.evidence } : { ...claim, verdict: "not shown", why: "No input showed this difference." };
         });
@@ -348,7 +351,7 @@ function failureOf(output: unknown): string {
 }
 
 /** Tells the agents what they can't use. */
-const describeBroken = ({ broken }: Environment) => (Object.keys(broken).length === 0 ? "" : `\n\n# Can't be imported here, so don't use it\n${Object.entries(broken).map(([name, why]) => `${name}: ${why}`).join("\n")}`);
+const describeBroken = ({ broken }: Environment) => (Object.keys(broken).length === 0 ? "" : `\n\n# Importing these fails. Leave them out, or remove the cause in the trial first, for example by setting an environment variable\n${Object.entries(broken).map(([name, why]) => `${name}: ${why}`).join("\n")}`);
 
 /** How many kinds of difference got a place among the ones that were looked at. */
 const pickedKinds = (reports: TrialReport[]) => kindsOf(pick(reports.flatMap((one) => one.differences))).size;

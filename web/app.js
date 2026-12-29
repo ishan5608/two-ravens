@@ -244,7 +244,7 @@ function promises() {
   $("found").hidden = false;
   $("promises").replaceChildren(...(list.length > 0 ? list.map((claim) => el("li", { className: claim.verdict === "kept" ? "kept" : claim.verdict === "broken" ? "broken" : "quietly" },
     el("blockquote", { textContent: `“${claim.quote}”` }),
-    claim.verdict ? el("span", { className: "stamp", textContent: claim.kind === "keeps" && claim.verdict === "kept" ? "Nothing speaks against it" : STAMP[claim.verdict] }) : el("span", { className: "stamp", textContent: "Being tested" }),
+    claim.verdict ? el("span", { className: "stamp", textContent: claim.kind === "keeps" && claim.verdict === "kept" ? "Nothing speaks against it" : claim.kind === "keeps" && claim.verdict === "not shown" ? "Unclear" : STAMP[claim.verdict] }) : el("span", { className: "stamp", textContent: "Being tested" }),
     claim.why && claim.verdict !== "not tested" ? el("p", { className: "why", textContent: claim.why }) : null,
     claim.evidence && claim.kind === "changes" ? sides(claim.evidence, true) : null,
   )) : [el("li", {}, "It promises nothing about behaviour.")]));

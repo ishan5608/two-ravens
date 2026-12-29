@@ -15,6 +15,8 @@ export interface Claim {
   says: string;
   /** changes: something should be different. keeps: nothing should be. untestable: speed, wording, internals. */
   kind: "changes" | "keeps" | "untestable";
+  /** It promises that nothing at all changes for callers, without "unless" or "for". One surprise proves it wrong. */
+  whole?: boolean;
 }
 
 export const claimsSchema = z.object({
@@ -28,6 +30,26 @@ export const claimsSchema = z.object({
 const normal = (text: string) => text.toLowerCase().replace(/[`*_'"“”‘’]/g, "").replace(/\s+/g, " ").trim();
 /** A quote counts only if the pull request really says it. */
 export const isQuoted = (quote: string, source: string): boolean => normal(quote).length >= 3 && normal(source).includes(normal(quote).replace(/[.…]+$/, ""));
+
+const SAME = "(?:behaviou?rs?|functionality|semantics|logic|public api|api|results?|output)";
+const KEEPS = new RegExp([
+  "\\bno (?:[\\w-]+ ){0,2}(?:behaviou?r(?:al)?|functional(?:ity)?|logic|semantic|api|breaking) (?:changes?|differences?|impact)\\b",
+  `\\b${SAME} (?:(?:is|are|stays?|remains?|has been|have been|was) )?(?:fully |completely |exactly )?(?:unchanged|identical|the same|preserved|intact|unaffected)\\b`,
+  `\\bwithout (?:any )?(?:changing|altering|affecting|breaking|modifying|changes? (?:to|in)) (?:any |the |its |existing |current |public |observable )*${SAME}`,
+  `\\bpreserv(?:es|ed|ing|e) (?:all |the |its |existing |current |original |previous |exact )*${SAME}`,
+  "\\bpure(?:ly)? (?:an? )?(?:internal )?refactor", "\\bbehaviou?r[- ]preserving\\b", "\\b(?:same|identical) behaviou?r\\b", "\\b(?:full(?:y)?|100%|completely) backwards?[- ]compatib",
+].join("|"), "i");
+const LIMITED = /\b(unless|except|when|if|for|other than|apart from|by default|otherwise|outside|in case|where)\b/i;
+
+/** The author's own words: without hidden comments, and without the task that some coding agents paste below them. */
+export const ownWords = (text: string): string => text.replace(/<!-- START COPILOT (?:ORIGINAL PROMPT|CODING AGENT)[\s\S]*?(?:<!-- END COPILOT[^>]*-->|(?![\s\S]))/g, "").replace(/<!--[\s\S]*?-->/g, "").replace(/\n{3,}/g, "\n\n").trim();
+
+/** Sentences that promise that nothing changes. Code looks for them, because they matter most and are easily read past. */
+export function keepsIn(text: string): { quote: string; whole: boolean }[] {
+  const sentences = text.split("\n").filter((line) => !/^\s*[-*] \[ \]/.test(line)).flatMap((line) => line.replace(/^[\s>#*+-]*(?:\[[xX]\]\s*)?/, "").split(/(?<=[.!?])\s+(?=[A-Z`*])/));
+  const found = sentences.filter((sentence) => KEEPS.test(sentence)).map((sentence) => sentence.trim()).filter((sentence) => sentence.length <= 400);
+  return [...new Set(found)].map((quote) => ({ quote, whole: !LIMITED.test(quote) }));
+}
 
 export interface Promises { claims: Claim[]; trials: { name: string; code: string; claim: number }[]; /** Quotes that weren't in the text. */ invented: number }
 
@@ -56,7 +78,14 @@ export function readPromises(reply: string, source: string): Promises | undefine
     const kind = claims.find(({ id }) => id === claim)?.kind;
     return claim && kind === "changes" ? readTrials(part).map(({ name, code }) => ({ name: `promise ${claim}: ${name}`, code, claim })) : [];
   });
-  return { claims, trials, invented: parsed.claims.length - claims.length };
+  const invented = parsed.claims.length - claims.length;
+  const sure = keepsIn(source).sort((a, b) => Number(b.whole) - Number(a.whole)).slice(0, 2);
+  for (const { quote, whole } of sure) {
+    const known = claims.find((claim) => normal(quote).includes(normal(claim.quote)) && KEEPS.test(claim.quote));
+    if (known) Object.assign(known, { quote, kind: "keeps", whole });
+    else claims.push({ id: claims.length + 1, quote, says: "Callers should see no difference.", kind: "keeps", whole });
+  }
+  return { claims, trials, invented };
 }
 
 /** One narrow question, because small models answer it far better than several at once: does a claim speak of this input? */

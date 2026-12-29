@@ -1,5 +1,5 @@
 """Tries to import modules of one version of the project, each in a process of its own, and says what goes wrong.
-Prints JSON: {"loads": {module: null or {"type", "text", "missing", "metadata"}}, "missing": [dependencies that couldn't be installed]}"""
+Prints JSON: {module: null or {"type", "text", "missing", "metadata"}}"""
 import importlib
 import importlib.metadata
 import json
@@ -62,12 +62,7 @@ def main():
             loads[name] = json.loads(text)
         except ValueError:
             loads[name] = {"type": "Crash", "text": "importing it crashed the process", "missing": None}
-    try:
-        with open("/missing.txt", encoding="utf-8") as handle:
-            missing = handle.read().split("\n")
-    except OSError:
-        missing = []
-    os.write(out, ("two-ravens:" + json.dumps({"loads": loads, "missing": [line for line in missing if line]})).encode())
+    os.write(out, ("two-ravens:" + json.dumps(loads)).encode())
 
 
 main()

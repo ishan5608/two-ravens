@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { insideJob, readTrials, usesInnerParts } from "../src/flock.ts";
 import { parsePullRequest } from "../src/github.ts";
-import { countVotes, isQuoted, namesOnly, readPromises, type Claim, type Fits, type Judged } from "../src/muninn.ts";
+import { countVotes, isQuoted, keepsIn, namesOnly, ownWords, readPromises, type Claim, type Fits, type Judged } from "../src/muninn.ts";
 import { headlineOf, markdown, type Evidence, type PromiseResult, type Report, type Surprise } from "../src/report.ts";
 import { assign, sort, type Finding } from "../src/review.ts";
 import { isRepaired, scoreOf } from "../src/score.ts";
@@ -33,6 +33,14 @@ test("a quote counts only if the pull request really says it", () => {
   const promises = readPromises(reply, "Fix area for None")!;
   assert.deepEqual([promises.claims.length, promises.invented, promises.trials.map(({ name }) => name)], [1, 1, ["promise 1: y"]]);
   assert.equal(readPromises("no json here", "x"), undefined);
+});
+test("finds the promise that nothing changes, also when the model reads past it", () => {
+  const quotes = (text: string) => keepsIn(text).map(({ quote, whole }) => [quote, whole]);
+  assert.deepEqual(quotes("Simplify add\n\nThis removes a copy while preserving all existing functionality. It's shorter now.\n- [ ] No functional changes\n- [x] Pure refactor\n- Behavior is unchanged unless `strict` is set."), [["This removes a copy while preserving all existing functionality.", true], ["Pure refactor", true], ["Behavior is unchanged unless `strict` is set.", false]]);
+  assert.deepEqual(quotes("Changes the behaviour of split. No changelog entry needed. The logic was wrong."), []);
+  const { claims } = readPromises('```json\n{"claims": [{"quote": "Simplify add", "says": "nothing", "kind": "untestable"}]}\n```', "Simplify add. No behaviour change intended.\nNo behavior changes.")!;
+  assert.deepEqual(claims.map(({ quote, kind, whole }) => [quote, kind, whole]), [["Simplify add", "untestable", undefined], ["No behaviour change intended.", "keeps", true], ["No behavior changes.", "keeps", true]]);
+  assert.equal(ownWords("Mine.<!-- hidden -->\n<!-- START COPILOT ORIGINAL PROMPT -->\n<details>Do this without changing behaviour</details>\n<!-- START COPILOT CODING AGENT TIPS -->\ntips"), "Mine.");
 });
 test("a promise needs a majority of the votes for each input", () => {
   const vote = (...claims: number[]): Fits => ({ situations: [], inputs: claims.map((one, i) => ({ input: `1${"ABC"[i]}`, lacks: "", against: "", claim: one })) });
@@ -68,6 +76,7 @@ test("the headline says no more than was shown", () => {
   const say = (promises: PromiseResult[], surprises: Surprise[], inputs = 1200, unreached = 0) => headlineOf(promises, surprises, inputs, unreached);
   assert.deepEqual(say([promise("changes", "kept")], []), { headline: "Does what it says. Nothing else found in 1,200 inputs.", mood: "good" });
   assert.equal(say([promise("changes", "kept")], [surprise()]).headline, "Does what it says, but also changes one thing it doesn't mention.");
+  assert.equal(say([promise("keeps", "broken")], [surprise(), surprise({ id: 2 })]).headline, "Says nothing changes, but 2 things do.");
   assert.equal(say([promise("keeps", "broken")], [surprise()]).mood, "bad");
   assert.equal(say([promise("changes", "not shown")], []).mood, "open");
   assert.equal(say([], [], 0).mood, "open");

@@ -51,7 +51,7 @@ async function knownBreaks(item: BlindCase, folder: ReviewFolder): Promise<{ kno
   const repaired = new Comparison(repoOf(item), `${item.repairedBy}^1`, item.repairedBy);
   try {
     await repaired.prepare();
-    const again = await new Swarm({ dirs: repaired.dirs, image: repaired.image, roots: repaired.roots, places: [] }).again(flights.flat(), differences);
+    const again = await new Swarm({ dirs: repaired.dirs, image: repaired.image, python: repaired.python, roots: repaired.roots, places: [] }).again(flights.flat(), differences);
     const hits = differences.map(({ example }, i) => isRepaired(example, again[i]));
     return { known: findings.filter((_, i) => hits[i]).map(({ id }) => id), promised: hits.slice(findings.length).some(Boolean) };
   } finally {

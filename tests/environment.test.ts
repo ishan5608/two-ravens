@@ -16,8 +16,8 @@ function project(name: string, files: Record<string, string>): { old: string; ne
   }
   return { old: join(root, name), new: join(root, name) };
 }
-const run = async (dirs: { old: string; new: string }, environment: { image: string; roots: string[] }, code: string) =>
-  (await new Swarm({ dirs, image: environment.image, roots: environment.roots, places: [] }).fly([{ id: 1, name: "t", code: `${code.replace(/: (.*)$/s, "")}\nINPUTS = [0]\ndef run(x):\n    return ${code.replace(/^.*?: /s, "")}\n` }], 0))[0];
+const run = async (dirs: { old: string; new: string }, environment: { image: string; python: string; roots: string[] }, code: string) =>
+  (await new Swarm({ dirs, image: environment.image, python: environment.python, roots: environment.roots, places: [] }).fly([{ id: 1, name: "t", code: `${code.replace(/: (.*)$/s, "")}\nINPUTS = [0]\ndef run(x):\n    return ${code.replace(/^.*?: /s, "")}\n` }], 0))[0];
 
 test("only plain requirements reach pip", () => {
   assert.deepEqual(safeRequirements(["b>=1,<2", "a[x]~=1.0; python_version < '4'"]).good, ["a[x]~=1.0; python_version < '4'", "b>=1,<2"]);
@@ -43,9 +43,15 @@ test("finds the needs of one project among many, and another one beside it", asy
 test("reads setup.py without running it, and finds what nobody declared", async () => {
   const dirs = project("setup", { "setup.py": "from setuptools import setup\nNEEDS = ['six']\nsetup(name='old', install_requires=NEEDS + ['idna'], python_requires='>=3.12')\nraise SystemExit('must not run')\n", "old/__init__.py": "import sys, six, idna, attr\nPYTHON = sys.version_info[:2] >= (3, 12)\n" });
   const environment = await prepareEnvironment(dirs, ["old/__init__.py"]);
-  assert.deepEqual([environment.layers, environment.broken], [[["idna", "six"], ["attrs"]], {}]);
+  assert.deepEqual([environment.requirements, environment.broken], [["idna", "six", "attrs"], {}]);
   assert.match(environment.note ?? "", /doesn't declare attrs/);
   assert.equal((await run(dirs, environment, "import old: old.PYTHON")).flights[0].old.text, "True");
+});
+test("an older change gets the packages of its time, and a script finds the file next to it", async () => {
+  const dirs = project("past", { "pyproject.toml": '[project]\nname = "past"\ndependencies = ["idna"]\n', "tool/main.py": "import helper, idna\nVERSION = idna.__version__\n", "tool/helper.py": "" });
+  const environment = await prepareEnvironment(dirs, ["tool/main.py"], () => {}, new Date("2024-01-10"));
+  assert.deepEqual([environment.before, environment.broken], ["2024-01-11", {}]);
+  assert.equal((await run(dirs, environment, "from main import VERSION: VERSION")).flights[0].old.text, "'3.6'");
 });
 test("a dependency that can't be installed doesn't stop the rest, and what stays broken is named", async () => {
   const dirs = project("lost", { "pyproject.toml": '[project]\nname = "lost"\ndependencies = ["six", "two-ravens-no-such-package-1"]\n', "fine.py": "import six\n", "bad.py": "import two_ravens_no_such_package_1\n" });

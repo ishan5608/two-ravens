@@ -12,7 +12,7 @@ let comparison: Comparison;
 let swarm: Swarm;
 before(() => {
   comparison = new Comparison(repo, "HEAD~1", "HEAD");
-  swarm = new Swarm({ dirs: comparison.dirs, image: comparison.image, places: comparison.places });
+  swarm = new Swarm({ dirs: comparison.dirs, image: comparison.image, python: comparison.python, places: comparison.places });
 });
 after(() => {
   comparison.close();
@@ -54,6 +54,11 @@ test("a trial can't hide an error by catching it", async () => {
 test("showing an input doesn't use it up, and lazy results are read to the end", async () => {
   const { flights } = await fly("INPUTS = [iter([1, 2])]\ndef run(x):\n    return (n * 2 for n in x)\n", 0);
   assert.equal(flights[0].old.text, "iterator[2, 4]");
+});
+test("chance, the clock and names of temporary files are no difference", async () => {
+  const result = await fly("import datetime, os, random, secrets, tempfile, time, uuid\nfrom shapes import double\nINPUTS = [(1, 1), (2, 1)]\ndef run(x):\n    with open('note.txt', 'x') as handle:\n        handle.write('one file for each input')\n    return tempfile.mkdtemp(), tempfile.NamedTemporaryFile().name, uuid.uuid4(), random.random(), random.Random().random(), secrets.token_hex(4), os.urandom(2), time.time(), datetime.datetime.now(), str(datetime.datetime.now(datetime.timezone.utc)), double(*x)\n", 0);
+  assert.deepEqual(result.flights.map(({ old, new: now }) => [old.kind, old.text === now.text]), [["returned", true], ["returned", true]]);
+  assert.match(result.flights[0].old.text!, /<now>, datetime|<now>, <now>, '<now>'/);
 });
 test("the network is off, the disk is read-only and secrets aren't there", async () => {
   const { flights } = await fly("import os, socket\nINPUTS = ['net', 'disk', 'env']\ndef run(x):\n    if x == 'net': return socket.create_connection(('1.1.1.1', 53), 1)\n    if x == 'disk': return open('/repo/new.txt', 'w')\n    return [name for name in os.environ if ('KEY' in name or 'TWO_RAVENS' in name) and name != 'GPG_KEY']\n", 0);
