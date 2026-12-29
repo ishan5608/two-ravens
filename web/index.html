@@ -1,93 +1,74 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" class="dark">
 <head>
 <meta charset="utf-8">
 <title>Two Ravens</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<script>try { document.documentElement.className = localStorage.getItem("two-ravens-theme") ?? (matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark"); } catch {}</script>
+<link rel="preload" href="fonts/jetbrains-mono.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="style.css">
 <link rel="icon" href="raven.svg" type="image/svg+xml">
 </head>
 <body>
-<header>
-  <a href="./" class="name"><i aria-hidden="true">▲</i> two-ravens</a>
-  <p id="session">no review open</p>
-  <label class="past" for="past" hidden>earlier <select id="past"></select></label>
-</header>
+<div class="rv" id="page" tabindex="-1">
 
-<main>
-  <section id="hello">
-    <div class="pair" aria-hidden="true"><i class="raven one"></i><i class="raven two"></i></div>
-    <h1 class="word">Two Ravens</h1>
-    <p class="motto">thought flies out. memory comes back.</p>
-    <p class="question">Coding agents write confident pull requests. Does this one do what it says, and nothing else? The ravens find out by running the old and the new code.</p>
-  </section>
-
-  <form id="ask">
-    <label for="link"><i aria-hidden="true">❯</i> ravens check</label>
-    <input id="link" type="url" required placeholder="https://github.com/owner/project/pull/123" autocomplete="off" spellcheck="false">
-    <button>Check it</button>
-  </form>
-  <p id="now" role="status"></p>
-
-  <section id="top" hidden>
-    <div class="says">
-      <p id="subject"></p>
-      <h1 id="headline"></h1>
+  <header><div class="gut bar">
+    <a class="name brand" href="./">two ravens</a>
+    <form class="cmd" id="ask">
+      <label for="link"><svg width="7" height="12" aria-hidden="true"><path d="M1 1l5 5-5 5"/></svg> ravens check</label>
+      <input id="link" type="text" inputmode="url" placeholder="https://github.com/owner/project/pull/123" spellcheck="false" autocomplete="off">
+      <button type="submit" class="btn" id="check">Check it</button>
+    </form>
+    <div class="top">
+      <select class="btn" id="past" aria-label="Earlier checks" hidden></select>
+      <button class="btn" id="theme" type="button"></button>
+      <button class="btn keys" id="keys" type="button" aria-expanded="false" aria-controls="help">Keys <kbd>?</kbd></button>
+      <div id="help" hidden></div>
     </div>
-    <div class="state">
-      <dl id="numbers" hidden>
-        <div><dt>inputs, on both versions</dt><dd id="inputs">0</dd></div>
-        <div class="red"><dt>gave a different result</dt><dd id="differ">0</dd></div>
-      </dl>
-      <p id="process"></p>
-      <button id="plug" hidden>Pull the plug</button>
-      <button id="again" hidden>Start it again</button>
+  </div></header>
+
+  <main class="gut">
+    <div class="head">
+      <div class="says">
+        <p id="where"></p>
+        <h1><span id="title"></span><span id="verdict"></span></h1>
+      </div>
+      <div id="legend"></div>
     </div>
-  </section>
 
-  <section id="sky">
-    <h2 class="huginn">Huginn · thought <small>looks for what it doesn't mention</small></h2>
-    <h2 class="muninn">Muninn · memory <small>checks what it promises</small></h2>
-    <canvas id="field" aria-label="One footprint for every input that ran on both versions. Red ones gave a different result."></canvas>
-    <ol id="birds"></ol>
-    <p id="tip" role="status" hidden></p>
-  </section>
-  <p id="legend">One footprint is one input that ran on the old and on the new version. <b>Red</b>: the two gave different results.</p>
-
-  <section id="found" hidden>
-    <div class="box muninn">
-      <h2>Muninn · what it promises</h2>
-      <ul id="promises"></ul>
+    <div class="strip" id="strip">
+      <div id="caption"><div></div><div></div></div>
+      <svg id="marks" width="100%" height="0" aria-hidden="true">
+        <path id="same"/><path id="unsorted"/><path id="gold"/><path id="decided-marks"/><path id="others"/><path id="lit"/><path id="gaze"/><path id="here"/>
+      </svg>
+      <div id="labels"></div>
+      <input type="range" id="reader" min="0" max="0" value="0" aria-label="Every input, in the order it was tried">
+      <div class="ring"></div>
     </div>
-    <div class="box huginn">
-      <h2>Huginn · what it doesn't mention</h2>
-      <div id="surprises"></div>
+    <div id="below"><div></div><div></div></div>
+
+    <div class="desk" id="desk">
+      <div class="lists">
+        <section class="pane" aria-labelledby="h-huginn">
+          <h2 id="h-huginn"><span class="name">huginn</span> <span>what it doesn’t mention</span></h2>
+          <div id="findings"></div>
+        </section>
+        <section class="pane" aria-labelledby="h-muninn">
+          <h2 id="h-muninn"><span class="name">muninn</span> <span>what it promises</span></h2>
+          <div id="promises"></div>
+        </section>
+      </div>
+      <section class="pane evidence" id="evidence" aria-label="Evidence"></section>
     </div>
-  </section>
-  <form id="decide" class="omen" hidden>
-    <b>OMEN</b>
-    <p id="choice"></p>
-    <button id="post" value="post">Yes, post it</button>
-    <button id="keep" value="keep" class="quiet">Save without posting</button>
-  </form>
-  <div id="decided" class="omen calm" hidden></div>
+    <details id="details"><summary>Run details</summary><div></div></details>
+  </main>
 
-  <section id="rest" hidden>
-    <div>
-      <h2>Safe on disk</h2>
-      <ol id="steps"></ol>
-      <p id="stepnote" hidden>Filled: read back from disk after the stop, not done again.</p>
-    </div>
-    <div id="more"></div>
-  </section>
-</main>
-
-<footer>
-  <p><kbd>enter</kbd> check <span id="keys"></span></p>
-  <p id="aloft"></p>
-</footer>
-
-<dialog id="look"><form method="dialog"><h2 id="lookname"></h2><button aria-label="Close">Close</button></form><div id="lookbody"></div></dialog>
+  <footer><div class="gut foot">
+    <div id="say" aria-live="polite"></div>
+    <div id="actions"></div>
+  </div></footer>
+</div>
+<noscript>This page needs JavaScript.</noscript>
 <script src="app.js" type="module"></script>
 </body>
 </html>

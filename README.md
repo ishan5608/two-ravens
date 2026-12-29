@@ -8,7 +8,7 @@ running the old and the new code on hundreds of inputs and comparing what comes 
 - **Muninn** reads the description, lists what it promises, and checks each promise.
 - **Huginn** looks for what the description doesn't mention.
 
-Give it a link to a Python pull request on GitHub. Pull the plug whenever you like: it carries on where it was.
+Give it a link to a Python pull request on GitHub. Stop it whenever you like: it carries on where it was.
 
 ## Run it
 
@@ -55,6 +55,15 @@ needed for private repositories and for posting comments.
 
 It's one [Omega](https://github.com/future-agi) workflow. Agents propose, code decides.
 
+## The screen
+
+Every mark is one input that ran on both versions: short and grey for the same result, tall for a different one. Red marks
+belong to a finding, gold ones to a promise. Tall grey ones differ too, but the check doesn't record which finding or promise
+they belong to, so the screen doesn't guess. Point at a mark to see where it came from, and click to open it.
+
+Everything works by keyboard: `C` comment, `I` intended, `S` skip, `U` undo, `1` to `9` open a finding, `T` light or dark, `?`
+shows them all. Decisions are sent once, after the last one, and only after five seconds in which `U` takes them back.
+
 ## Why it can't bluff
 
 | The model could | What stops it |
@@ -68,8 +77,8 @@ It's one [Omega](https://github.com/future-agi) workflow. Agents propose, code d
 
 ## Stop it halfway
 
-Every step is on disk before the next one starts, next to Omega's own checkpoint. The "Pull the plug" button sends a real
-SIGKILL to the review's process. "Start it again" starts a new one, which reads the finished steps back and only does the rest.
+Every step is on disk before the next one starts, next to Omega's own checkpoint. "Stop" sends a real SIGKILL to the review's
+process. "Carry on" starts a new one, which reads the finished steps back and only does the rest.
 
 `tests/review.test.ts` kills a real process at many different points and compares the report with one that was never
 stopped. It doesn't need an API key.
@@ -118,5 +127,4 @@ project for another hackathon (December 17 to 23, 2026).
 - [twinrun](https://github.com/lakshanmuruganandam/twinrun) compares two versions of Python functions on generated inputs,
   without a model. [CounterProof](https://github.com/hippoley/CounterProof) checks claims about a pull request by replaying evidence.
 
-Font: JetBrains Mono, under the [SIL Open Font License](web/fonts/OFL.txt). The pixel ravens are our own, from
-[ishan5608's profile](https://github.com/ishan5608).
+Fonts: Jacquard 24 and JetBrains Mono, both under the [SIL Open Font License](web/fonts/OFL.txt). The pixel ravens are our own.
