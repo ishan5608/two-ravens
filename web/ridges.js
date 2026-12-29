@@ -28,22 +28,61 @@ const RIDGES = [[7, 470, 46, 0.42], [23, 560, 58, 0.46], [51, 665, 62, 0.44], [9
 /** Banks of fog between the ridges. They drift, very slowly. */
 const FOG = [[430, 90, 34, 150], [560, 80, -46, 190], [690, 100, 40, 230]];
 
+const pathOf = ([seed, stands, high, rough]) => `M0 ${HIGH}L${ridge(seed, rough).map((up, at) => `${at * STEP} ${Math.round((stands - up * high) * 10) / 10}`).join("L")}L${WIDE} ${HIGH}z`;
+const fogOf = (i) => {
+  const [at, high] = FOG[i];
+  return [260, 820, 1390].map((x, n) => ({ x: x + i * 130, y: at + n * 14, rx: 420 - n * 40, ry: high - n * 8 }));
+};
+
+/** The same land on a canvas of this size, so that the liquid glass can bend it. */
+export function paintLand(context, width, height) {
+  const style = getComputedStyle(document.documentElement);
+  const colour = (name) => style.getPropertyValue(`--${name}`).trim();
+  const fade = (gradient, ...stops) => { for (const [at, one] of stops) gradient.addColorStop(at, one); return gradient; };
+  // A canvas fades through the colour it ends with, so that has to be the same one.
+  const gone = (name) => colour(name).replace(/\/[^)]*\)/, "/0)");
+  context.setTransform(1, 0, 0, 1, 0, 0);
+  context.fillStyle = fade(context.createLinearGradient(0, 0, 0, height), [0.2, colour("sky")], [0.6, colour("fog")]);
+  context.fillRect(0, 0, width, height);
+  // The light at the top is an ellipse: a circle in a stretched space.
+  context.setTransform(width * 0.7, 0, 0, height * 0.46, width / 2, 0);
+  context.fillStyle = fade(context.createRadialGradient(0, 0, 0, 0, 0, 1), [0, colour("moon")], [1, gone("moon")]);
+  context.fillRect(-1, 0, 2, 1);
+  const scale = Math.max(width / WIDE, height / HIGH);
+  const place = [scale, 0, 0, scale, (width - WIDE * scale) / 2, height - HIGH * scale];
+  const banks = [...document.querySelectorAll("#ridges .bank")];
+  RIDGES.forEach((one, i) => {
+    context.setTransform(...place);
+    const path = new Path2D(pathOf(one));
+    context.fillStyle = fade(context.createLinearGradient(0, one[1] - one[2] * 1.6, 0, HIGH), [0, colour(`ridge-${i}`)], [1, colour("fog")]);
+    context.fill(path);
+    if (!FOG[i]) return;
+    const drift = banks[i] ? new DOMMatrix(getComputedStyle(banks[i]).transform).e : 0;
+    for (const { x, y, rx, ry } of fogOf(i)) {
+      context.setTransform(...place);
+      context.transform(rx, 0, 0, ry, x + drift, y);
+      context.fillStyle = fade(context.createRadialGradient(0, 0, 0, 0, 0, 1), [0, colour("mist")], [1, gone("mist")]);
+      context.fillRect(-1, -1, 2, 2);
+    }
+  });
+  context.setTransform(1, 0, 0, 1, 0, 0);
+}
+
 export function drawRidges(svg) {
   svg.setAttribute("viewBox", `0 0 ${WIDE} ${HIGH}`);
   svg.setAttribute("preserveAspectRatio", "xMidYMax slice");
   svg.innerHTML = `<defs>${RIDGES.map((_, i) => `<linearGradient id="ridge-${i}" x1="0" y1="0" x2="0" y2="1"><stop stop-color="var(--ridge-${i})"/><stop offset="1" stop-color="var(--fog)"/></linearGradient>`).join("")}<radialGradient id="bank"><stop stop-color="var(--mist)"/><stop offset="1" stop-color="var(--mist)" stop-opacity="0"/></radialGradient></defs>`;
-  RIDGES.forEach(([seed, stands, high, rough], i) => {
+  RIDGES.forEach((one, i) => {
     const path = document.createElementNS(SVG, "path");
-    const line = ridge(seed, rough).map((up, at) => `${at * STEP} ${Math.round((stands - up * high) * 10) / 10}`);
-    path.setAttribute("d", `M0 ${HIGH}L${line.join("L")}L${WIDE} ${HIGH}z`);
+    path.setAttribute("d", pathOf(one));
     path.setAttribute("fill", `url(#ridge-${i})`);
     svg.append(path);
     if (!FOG[i]) return;
-    const [at, high_, way, seconds] = FOG[i];
+    const [, , way, seconds] = FOG[i];
     const bank = document.createElementNS(SVG, "g");
     bank.setAttribute("class", "bank");
     bank.style.cssText = `--way:${way}%;animation-duration:${seconds}s`;
-    bank.innerHTML = [260, 820, 1390].map((x, n) => `<ellipse cx="${x + i * 130}" cy="${at + n * 14}" rx="${420 - n * 40}" ry="${high_ - n * 8}" fill="url(#bank)"/>`).join("");
+    bank.innerHTML = fogOf(i).map(({ x, y, rx, ry }) => `<ellipse cx="${x}" cy="${y}" rx="${rx}" ry="${ry}" fill="url(#bank)"/>`).join("");
     svg.append(bank);
   });
 }

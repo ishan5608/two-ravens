@@ -2,7 +2,9 @@
 import { linesOfDiff, piecesOf } from "./code.js";
 import { commentOf, sectionOf } from "./comment.js";
 import { FRAMES } from "./frames.js";
+import { createDrop, gel, growFrom, springs } from "./gel.js";
 import { bendingFilter, glass } from "./glass.js";
+import { createLiquid } from "./liquid.js";
 import { blocksOf } from "./markdown.js";
 import { EFFECT_OF, PROMISES, SEARCHES, foldName, isDifferent, layout, markAt, marksOf, ownersFrom, ownersOf, pathOf, searchOf, subjectOf } from "./marks.js";
 import { COLOURS, createRavens } from "./ravens.js";
@@ -59,6 +61,9 @@ const SECONDS = 5; // to undo before anything leaves this page
 
 const strip = $("strip");
 const ravens = createRavens({ perch: $("perch"), caption: $("caption") });
+/** The surface under the ravens, where the browser can draw it. */
+const liquid = createLiquid({ ravens });
+if (liquid) ravens.standOn({ depthAt: (x) => liquid.depthAt(x), hit: (x, strength) => liquid.hit(x, strength), wake: liquid.wake });
 
 // ---------- everything about the check on screen ----------
 const blank = () => ({
@@ -192,6 +197,8 @@ function update() {
   const spots = moves && scene ? ravens.spot() : undefined;
   if (turned) setTheScene(now);
   if (moves) ledge.append($("perch"));
+  if (now === "home") liquid?.cover($("ask"), { moon: document.querySelector(".moon") });
+  else liquid?.cover(document.querySelector(".band"), { hollow: true, moon: $("moonrise") });
   if (dirty.has("data")) derive(now);
   if (dirty.has("data") || dirty.has("marks")) drawMarks(now);
   if (dirty.has("data") || dirty.has("marks") || dirty.has("view")) {
@@ -204,11 +211,18 @@ function update() {
   }
   drawHere(now);
   if (spots) ravens.come(spots);
+  else if (turned && now === "home" && !lessMotion.matches) arrive();
   ravens.sleep(now === "failed");
   if (now === "done" && revealed !== S.start.id) reveal();
   if (now === "done") keepAddress();
   dirty.clear();
   if (document.activeElement === document.body && document.hasFocus()) $("page").focus({ preventScroll: true });
+}
+
+/** On the start page the ravens come in from both sides and land on the glass. */
+function arrive() {
+  const { top } = $("ask").getBoundingClientRect();
+  ravens.come([[-120, top - 150], [innerWidth + 160, top - 210]]);
 }
 
 /** A result opens from left to right, like a page that is read. */
@@ -409,10 +423,17 @@ function drawMarks(now) {
 const LENS = { width: 148, height: 76, radius: 38 };
 const lens = el("div", { className: "lens" }, drawn(`<svg viewBox="0 0 ${LENS.width} ${LENS.height}" aria-hidden="true"><g style="filter:url(#lens-bend)"><rect class="floor" width="${LENS.width}" height="${LENS.height}"/><g>${layers().map(([name]) => `<path class="${name}"/>`).join("")}<rect class="here" rx="1.6"/></g></g></svg>`));
 strip.append(lens);
-bendingFilter("lens-bend", { ...LENS, edge: 15, depth: 13 });
+bendingFilter("lens-bend", { ...LENS, edge: 17, thick: 11, gap: 3 });
+/** The lens is a drop as well: it follows a little late, and stretches on the way. */
+const lensBody = springs({ x: 0, y: 0 }, ({ x, y }, speed) => {
+  const long = Math.min(0.24, Math.abs(speed.x) / 5200);
+  const high = Math.min(0.14, Math.abs(speed.y) / 5200);
+  lens.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) scale(${(1 + long - high * 0.5).toFixed(4)}, ${(1 - long * 0.55 + high).toFixed(4)})`;
+}, { stiff: 620, damp: 34 });
 
 /** The marks around one of them, larger. */
 function drawLens(at) {
+  const wasOn = lens.classList.contains("on");
   lens.classList.toggle("on", at >= 0);
   if (at < 0) return;
   const { place, marks } = S;
@@ -425,7 +446,9 @@ function drawLens(at) {
   for (const [name, value] of Object.entries({ x: x - (large ? 3 : 2), y: y - place.row / 2 - 0.6, width: large ? 6 : 4, height: place.row + 1.2 })) group.lastChild.setAttribute(name, value);
   group.setAttribute("transform", `translate(${LENS.width / 2} ${LENS.height / 2}) scale(${zoom}) translate(${-x} ${-y})`);
   // A finger would cover it.
-  lens.style.translate = `${Math.round(x)}px ${Math.round(S.touch ? y - 66 : y)}px`;
+  const over = { x: Math.round(x), y: Math.round(S.touch ? y - 66 : y) };
+  if (wasOn) lensBody.to(over);
+  else lensBody.jump(over);
 }
 
 /** What a mark is, in two lines. What went in is only known for the examples, so it says "for example". */
@@ -492,6 +515,8 @@ function fly(now, at) {
   const inPromises = (i) => i >= marks.groups[PROMISES].from && marks.groups[PROMISES].n > 0;
   const home = place.at.find(({ group }) => group.at === PROMISES);
   let muninn = home && place.wide ? home.x + place.cell : place.width - 44;
+  // The moon stands behind Muninn's own place, also when he makes room for Huginn.
+  $("moonrise").style.left = `${strip.offsetLeft + muninn}px`;
   let { perch = 60 } = S;
   if (now === "running") {
     const trial = S.trials.get(S.follow);
@@ -575,12 +600,13 @@ function tabsOf(sel) {
   const { evidence } = sel.kind === "finding" ? surprises().find(({ id }) => id === sel.id) : tested().find(({ id }) => id === sel.id);
   return [["result", "Result"], evidence ? ["script", "Script"] : undefined, S.diff ? ["change", "Code change"] : undefined].filter(Boolean);
 }
-/** The buttons stay the same ones, so that the light part can slide from one to the next. */
+const drop = createDrop();
+/** The buttons stay the same ones, so that the drop behind them can slide from one to the next. */
 function drawTabs(names) {
   if (!names.some(([id]) => id === S.tab)) S.tab = "result";
-  fill($("tabs"), names.length < 2 ? "" : JSON.stringify(names), () => (names.length < 2 ? [] : [el("div", { className: "tabs", role: "group", "aria-label": "What to show", style: `--n:${names.length}` }, names.map(([id, name]) => button(name, `tab ${id}`, () => { Object.assign(S, { tab: id, writing: false, copied: "" }); refresh("view"); }, { className: "tab" })))]));
+  fill($("tabs"), names.length < 2 ? "" : JSON.stringify(names), () => (names.length < 2 ? [] : [el("div", { className: "tabs", role: "group", "aria-label": "What to show" }, names.map(([id, name]) => button(name, `tab ${id}`, () => { Object.assign(S, { tab: id, writing: false, copied: "" }); refresh("view"); }, { className: "tab" })))]));
   const at = names.findIndex(([id]) => id === S.tab);
-  $("tabs").firstChild?.style.setProperty("--at", at);
+  if ($("tabs").firstChild) drop.on($("tabs").firstChild, at);
   $("tabs").querySelectorAll(".tab").forEach((tab, i) => { tab.classList.toggle("on", i === at); tab.setAttribute("aria-pressed", String(i === at)); });
 }
 
@@ -1272,7 +1298,29 @@ $("help").addEventListener("beforetoggle", () => { $("around").hidden = !S.repor
 $("theme").onclick = flipTheme;
 document.querySelector(".brand").addEventListener("click", (event) => { if (event.button === 0 && !event.ctrlKey && !event.metaKey && !event.shiftKey) { event.preventDefault(); go("./"); } });
 $("example").onclick = () => go("?replay=example");
-$("link").addEventListener("input", () => { S.message = ""; refresh("view"); });
+const pen = document.createElement("canvas").getContext("2d");
+$("link").addEventListener("input", ({ target, inputType }) => {
+  S.message = "";
+  refresh("view");
+  // Every letter is a drop on the glass, a whole link is a wave.
+  pen.font = getComputedStyle(target).font;
+  const at = target.offsetLeft + Math.min(target.clientWidth, pen.measureText(target.value.slice(0, target.selectionStart ?? undefined)).width);
+  const much = inputType === "insertFromPaste" ? 3 : 1;
+  liquid?.hit(at, 34 * much, 14);
+  liquid?.ring(at, target.offsetTop + target.offsetHeight / 2, 0.16 * much);
+});
+let stroked = 0;
+$("ask").addEventListener("pointermove", ({ clientX, movementX, timeStamp }) => {
+  // Drawn across the glass, the pointer pulls a small wave along.
+  if (timeStamp - stroked < 36 || !movementX) return;
+  stroked = timeStamp;
+  liquid?.hit(clientX - $("ask").getBoundingClientRect().left, Math.min(46, Math.abs(movementX) * 2.4), 26);
+}, { passive: true });
+$("ask").addEventListener("pointerdown", (event) => {
+  const box = $("ask").getBoundingClientRect();
+  liquid?.ring(event.clientX - box.left, event.clientY - box.top, 0.5);
+  liquid?.hit(event.clientX - box.left, 120, 30);
+});
 /** A link can be pasted anywhere on the page. */
 document.addEventListener("paste", (event) => {
   if (event.target.closest?.("input,textarea")) return;
@@ -1301,6 +1349,9 @@ async function copy(text) {
   refresh("view");
 }
 
+// The field shows a ring only to people who move with the keyboard. For the others the caret says enough.
+document.addEventListener("keydown", ({ key }) => { if (key === "Tab") document.documentElement.dataset.by = "keys"; }, true);
+document.addEventListener("pointerdown", () => { delete document.documentElement.dataset.by; }, true);
 document.addEventListener("keydown", (event) => {
   const { tagName, type } = event.target;
   const act = (work) => { event.preventDefault(); work(); };
@@ -1340,7 +1391,13 @@ document.addEventListener("keydown", (event) => {
 // ---------- the first look ----------
 drawRidges($("ridges"));
 $("sign").innerHTML = FRAMES.level.map((path, i) => `<path d="${path}" style="fill:var(--${COLOURS[i] ?? "red"})"/>`).join("");
-for (const one of [document.querySelector(".brand"), document.querySelector(".tools"), $("ask"), $("dock"), $("caption"), $("earlier"), $("help")]) glass(one);
+const [brand, tools] = [document.querySelector(".brand"), document.querySelector(".tools")];
+for (const one of [brand, tools, $("ask"), $("dock"), $("caption")]) glass(one);
+for (const one of [$("earlier"), $("help")]) glass(one, { edge: 20, thick: 28, frost: 15 });
+for (const one of [brand, tools, $("dock")]) gel(one);
+gel($("ask"), { lean: 0, swell: 0.012, when: () => !$("ask").classList.contains("is-liquid") });
+growFrom($("earlier"), $("past"));
+growFrom($("help"), $("keys"));
 
 listEarlier();
 route();

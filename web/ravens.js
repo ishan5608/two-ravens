@@ -70,6 +70,8 @@ export function createRavens({ perch, caption }) {
     frame = requestAnimationFrame(step);
   };
   const isPerched = (one) => one.f[0] !== "f" && !one.hop;
+  // What they sit on may give way. It hears of every landing and take-off.
+  const ground = { depthAt: () => 0, hit() {}, wake() {} };
 
   /** Ravens lose a feather when they leave in a hurry. */
   function shed({ x, lift }) {
@@ -108,6 +110,7 @@ export function createRavens({ perch, caption }) {
         busy = true;
         if (t < 1) return;
         Object.assign(one, { hop: undefined, lift: 0, sink: 0 });
+        ground.hit(one.x, 110);
         if (Math.abs(one.tx - one.x) <= 2) settle(one);
         return;
       }
@@ -115,6 +118,7 @@ export function createRavens({ perch, caption }) {
       if (far > 2 && far < 76 && !led && !one.below && one.f[0] !== "f") {
         one.face = d < 0 ? -1 : 1;
         if (one.f === "down") one.f = "level";
+        ground.hit(one.x, 60);
         one.hop = { t: 0, from: one.x, to: far < 40 ? one.tx : one.x + d / 2 };
         busy = true;
         return;
@@ -122,6 +126,7 @@ export function createRavens({ perch, caption }) {
       if (far > 2 || led || one.below) {
         if (one.f[0] !== "f") {
           one.wing = 0;
+          ground.hit(one.x, -170);
           if (far > 260 && !led) shed(one);
         }
         one.sink = 0;
@@ -146,6 +151,7 @@ export function createRavens({ perch, caption }) {
         } else if (one.f[0] === "f") {
           one.lift = 0;
           settle(one);
+          ground.hit(one.x, 340);
           one.sink = 2;
           setTimeout(() => { if (isPerched(one)) { one.sink = 0; draw(); } }, 130);
         }
@@ -155,10 +161,13 @@ export function createRavens({ perch, caption }) {
     if (busy) frame = requestAnimationFrame(step);
   }
 
-  function draw() {
+  function draw(told = true) {
+    if (told) ground.wake();
     for (const one of birds) {
       if (one.x === null) continue;
-      const up = Math.round(one.lift - one.below);
+      // Close to the surface they go down and up with it.
+      const ride = ground.depthAt(one.x) * Math.max(0, 1 - Math.abs(one.lift - one.below) / 24);
+      const up = Math.round((one.lift - one.below - ride) * 2) / 2;
       one.el.style.transform = `translate(${Math.round(one.x - 43)}px, ${-up}px) scaleX(${one.face})`;
       // Its image in the glass goes down as far as the bird goes up.
       one.el.style.setProperty("--gap", `${Math.max(0, up * 2) - 3}px`);
@@ -228,6 +237,13 @@ export function createRavens({ perch, caption }) {
   });
 
   const api = {
+    perch,
+    /** Something that gives way under them: { depthAt, hit, wake }. */
+    standOn(what) { Object.assign(ground, what); },
+    /** How they are right now, for their image in the glass. */
+    look: () => birds.map((one) => ({ x: one.x ?? 0, up: one.lift - one.below, face: one.face, f: one.f, open: one.eye && !sleeping, sink: one.sink, colour: one.colour, there: one.x !== null, sits: one.x !== null && isPerched(one) && !one.below, moves: !isPerched(one) || Math.abs(one.below) > 1 })),
+    /** Only their places again, because the surface moved. */
+    sway: () => draw(false),
     /** Whether they may look around. While a person reads the marks they don't. */
     free: true,
     /** Nothing to do until later: they sleep. */

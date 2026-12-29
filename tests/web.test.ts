@@ -141,3 +141,48 @@ test("the ravens have a drawing for every moment, also when the clock runs backw
   for (const beats of [0, 0.4, 5.99, 6, 1234.5, -0.0001, -1, -6, -7.3, NaN]) assert.equal(FRAMES[wingbeat(beats)]?.length, COLOURS.length + 1, String(beats));
   assert.deepEqual([0, 1, 2, 3, 4, 5, 6].map(wingbeat), ["f0", "f1", "f2", "f3", "f2", "f1", "f0"]);
 });
+
+/** The little of a browser that the modules about glass and springs ask for when they are loaded. */
+function pretendPage() {
+  const node = () => ({ setAttribute() {}, append() {}, querySelector: () => null });
+  const frames: ((time: number) => void)[] = [];
+  Object.assign(globalThis, { document: { createElementNS: node, createElement: () => ({ getContext: () => null, setAttribute() {} }), body: { append() {} }, addEventListener() {} }, matchMedia: () => ({ matches: false, addEventListener() {} }), requestAnimationFrame: (work: (time: number) => void) => frames.push(work) });
+  return { play(ms: number, from = performance.now()) { for (let time = from; time < from + ms; time += 16) for (const work of frames.splice(0)) work(time); return frames.length; } };
+}
+test("the edge of the glass bends the light by Snell's law: most at the rim, not at all in the flat middle", async () => {
+  pretendPage();
+  const { refraction } = await load("glass");
+  const aside: number[] = [...refraction(16, 22, 8)];
+  assert.ok(aside.every((one, i) => i === 0 || one <= aside[i - 1]), aside.join());
+  assert.ok(aside[0] > 10 && aside.at(-1)! < 0.01);
+  // Light that falls in at an angle goes on at an angle whose sine is 1.5 times smaller, so it's never bent by more than 48.2 degrees.
+  assert.ok(aside[0] < (22 + 8) * Math.tan((48.2 * Math.PI) / 180));
+});
+test("waves in the liquid glass die down at every width, and never explode", async () => {
+  pretendPage();
+  const { advance, nodesFor } = await load("liquid");
+  for (const width of [120, 280, 358, 680, 1280, 2400]) {
+    const count = nodesFor(width);
+    const [push, speed, rest] = [0, 1, 2].map(() => new Float32Array(count));
+    speed.fill(340, Math.floor(count / 2) - 1, Math.floor(count / 2) + 2);
+    const highest = () => Math.max(...push.map(Math.abs));
+    let most = 0;
+    for (let i = 0; i < 240 * 4; i++) {
+      advance(push, speed, rest, width / (count - 1));
+      most = Math.max(most, highest());
+    }
+    assert.ok(most > 0.5 && most < 40, `${width}: ${most}`);
+    assert.ok(highest() < 0.01, `${width}: ${highest()} after four seconds`);
+  }
+});
+test("a spring reaches its goal, swings over it a little, and then rests", async () => {
+  const page = pretendPage();
+  const { springs } = await load("gel");
+  let most = 0;
+  let busy = true;
+  const one = springs({ x: 0 }, (now: { x: number }, _: unknown, moves: boolean) => { most = Math.max(most, now.x); busy = moves; });
+  one.to({ x: 100 });
+  assert.equal(page.play(4000), 0, "nothing is computed any more");
+  assert.deepEqual([one.now.x, busy], [100, false]);
+  assert.ok(most > 101 && most < 140, String(most));
+});

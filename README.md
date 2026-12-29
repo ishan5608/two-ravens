@@ -71,8 +71,10 @@ Everything works by keyboard: `C` comment, `I` intended, `S` skip, `U` undo, `1`
 shows them all. You can edit your part of the comment and preview it before it's posted. Decisions are sent once, after the last one, and
 only after five seconds in which `U` takes them back.
 
-The controls float on glass and the evidence lies on plain cards, after Apple's Liquid Glass. Chrome and Edge also bend what
-lies behind the glass. Other browsers only blur it.
+The controls float on glass and the evidence lies on plain cards, after Apple's Liquid Glass. The glass under the ravens is
+calculated: its edge bends the light by the law of refraction, the ravens are mirrored in it, and where one lands the surface
+sinks and ripples. It is only drawn while something moves. Without WebGL 2, or where it's too slow without a graphics card, the
+page uses a plain blur. Chrome and Edge also bend what lies behind the bars and menus, other browsers only blur it.
 
 ## Free models, used in full
 
