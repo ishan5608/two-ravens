@@ -46,8 +46,8 @@ test("finds what the pull request doesn't mention, and waits for the maintainer"
   assert.equal(existsSync(join(folder.path, "report.md")), true);
 });
 
-// 14 steps are saved in all. Killed in the first round, during a flight, while judging, and at the very end.
-for (const killAt of [0, 1, 4, 8, 9, 11, 12, 13, 14]) {
+// 18 steps are saved in all. Killed at the start, in the first round, during a flight, while judging, and at the very end.
+for (const killAt of [0, 1, 2, 5, 9, 10, 12, 13, 15, 17]) {
   test(`killed with ${killAt} steps saved, the review finishes with the same report and repeats nothing`, { concurrency: 3 }, async () => {
     const folder = create(`kill-${killAt}`);
     assert.equal(await work(folder, killAt), "SIGKILL");
