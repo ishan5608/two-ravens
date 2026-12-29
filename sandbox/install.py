@@ -18,6 +18,7 @@ BLAME = [rf"{NAME}(?:\[[^\]]*\])?(?:[<>=!~][^ ]*)? has no (?:usable )?wheels", r
 name, asked = sys.argv[1], sys.argv[2:]
 home, done = f"/packages/env/{name}", f"/packages/env/{name}/two-ravens.json"
 os.makedirs("/packages/env", exist_ok=True)
+os.nice(10)  # the person at this computer comes first
 
 
 def locked(path):
@@ -80,7 +81,7 @@ with locked(f"/packages/env/{name}.lock"):
         missing = install()
         # The sandboxes can't write, so without this they would compile every package again at each start.
         try:
-            subprocess.run([f"{home}/bin/python", "-m", "compileall", "-q", "-j", "0", f"{home}/lib"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=90)
+            subprocess.run([f"{home}/bin/python", "-m", "compileall", "-q", "-j", "4", f"{home}/lib"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=90)
         except subprocess.TimeoutExpired:
             pass  # only slower
         with open(done + ".tmp", "w", encoding="utf-8") as handle:

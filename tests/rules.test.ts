@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { insideJob, readTrials, usesInnerParts, usesPrivateModules } from "../src/flock.ts";
 import { parsePullRequest } from "../src/github.ts";
-import { countVotes, isQuoted, keepsIn, namesOnly, ownWords, readPromises, type Claim, type Fits, type Judged } from "../src/muninn.ts";
+import { countVotes, keepsIn, linesOf, namesOnly, ownWords, readPromises, type Claim, type Fits, type Judged } from "../src/muninn.ts";
 import { headlineOf, markdown, type Evidence, type PromiseResult, type Report, type Surprise } from "../src/report.ts";
 import { assign, sort, type Finding } from "../src/review.ts";
 import { isRepaired, scoreOf } from "../src/score.ts";
@@ -27,20 +27,20 @@ test("a trial may only do what a caller can do", () => {
   assert.equal(usesInnerParts("from lib.engine import Splitter\n", project), true);
   assert.equal(usesInnerParts("from lib import split\nfrom lib.api import split\nfrom json.decoder import X\n", project), false);
 });
-test("a quote counts only if the pull request really says it", () => {
-  assert.equal(isQuoted("Fix `area` for None.", "## Summary\nfix area   for\nNone. Closes #3"), true);
-  assert.equal(isQuoted("Improves accuracy", "Fix area for None"), false);
-  const reply = '```json\n{"claims": [{"quote": "made up", "says": "something", "kind": "changes"}, {"quote": "Fix area", "says": "area works", "kind": "changes"}]}\n```\n### Claim 1: x\n```python\nINPUTS = [1]\ndef run(x):\n    return x\n```\n### Claim 2: y\n```python\nINPUTS = [2]\ndef run(x):\n    return x\n```';
-  const promises = readPromises(reply, "Fix area for None")!;
-  assert.deepEqual([promises.claims.length, promises.invented, promises.trials.map(({ name }) => name)], [1, 1, ["promise 1: y"]]);
-  assert.equal(readPromises("no json here", "x"), undefined);
+test("an agent names lines of the text, so it can't misquote them", () => {
+  const lines = linesOf("Fix area for None\n\n## Summary\n- [ ] Tests added\n- [x] `area(None)` returns 0. It raised before.\n```python\narea(None)\n```\n> **Note** see #3\n| a | b |\n---");
+  assert.deepEqual(lines, ["Fix area for None", "`area(None)` returns 0.", "It raised before.", "Note** see #3"]);
+  const reply = '```json\n{"claims": [{"line": 9, "says": "made up", "kind": "changes"}, {"line": 2, "says": "area works", "kind": "changes"}]}\n```\n### Claim 1: x\n```python\nINPUTS = [1]\ndef run(x):\n    return x\n```\n### Claim 2: y\n```python\nINPUTS = [2]\ndef run(x):\n    return x\n```';
+  const promises = readPromises(reply, lines)!;
+  assert.deepEqual([promises.claims.map(({ quote }) => quote), promises.invented, promises.trials.map(({ name }) => name)], [["`area(None)` returns 0."], 1, ["promise 1: y"]]);
+  assert.equal(readPromises("no json here", lines), undefined);
 });
 test("finds the promise that nothing changes, also when the model reads past it", () => {
-  const quotes = (text: string) => keepsIn(text).map(({ quote, whole }) => [quote, whole]);
+  const quotes = (text: string) => keepsIn(linesOf(text)).map(({ quote, whole }) => [quote, whole]);
   assert.deepEqual(quotes("Simplify add\n\nThis removes a copy while preserving all existing functionality. It's shorter now.\n- [ ] No functional changes\n- [x] Pure refactor\n- Behavior is unchanged unless `strict` is set."), [["This removes a copy while preserving all existing functionality.", true], ["Pure refactor", true], ["Behavior is unchanged unless `strict` is set.", false]]);
-  assert.deepEqual(quotes("Changes the behaviour of split. No changelog entry needed. The logic was wrong."), []);
-  const { claims } = readPromises('```json\n{"claims": [{"quote": "Simplify add", "says": "nothing", "kind": "untestable"}]}\n```', "Simplify add. No behaviour change intended.\nNo behavior changes.")!;
-  assert.deepEqual(claims.map(({ quote, kind, whole }) => [quote, kind, whole]), [["Simplify add", "untestable", undefined], ["No behaviour change intended.", "keeps", true], ["No behavior changes.", "keeps", true]]);
+  assert.deepEqual(quotes("Changes the behaviour of split. No changelog entry needed. The logic was wrong.\nBoth methods now have identical behavior."), []);
+  const { claims } = readPromises('```json\n{"claims": [{"line": 1, "says": "nothing", "kind": "untestable"}, {"line": 3, "says": "same", "kind": "untestable"}]}\n```', linesOf("Simplify add. No behaviour change intended.\nNo behavior changes."))!;
+  assert.deepEqual(claims.map(({ quote, kind, whole }) => [quote, kind, whole]), [["Simplify add.", "untestable", undefined], ["No behavior changes.", "keeps", true], ["No behaviour change intended.", "keeps", true]]);
   assert.equal(ownWords("Mine.<!-- hidden -->\n<!-- START COPILOT ORIGINAL PROMPT -->\n<details>Do this without changing behaviour</details>\n<!-- START COPILOT CODING AGENT TIPS -->\ntips"), "Mine.");
 });
 test("a promise needs a majority of the votes for each input", () => {

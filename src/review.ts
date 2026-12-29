@@ -10,7 +10,7 @@ import { Comparison } from "./comparison.ts";
 import { describeContext, readContext, type Context } from "./context.ts";
 import { docker, type Environment } from "./environment.ts";
 import { LETTERS, describeOutcome, describeRound, describeUnreached, insideJob, readTrials, reduce, usesInnerParts, usesPrivateModules, type TrialReport } from "./flock.ts";
-import { countVotes, describeClaims, describeInputs, fitSchema, judgeSchema, namesOnly, ownWords, readPromises, type Judged, type Promises } from "./muninn.ts";
+import { countVotes, describeClaims, describeInputs, fitSchema, judgeSchema, linesOf, namesOnly, ownWords, readPromises, type Judged, type Promises } from "./muninn.ts";
 import { Ravens, type TraceParent } from "./ravens.ts";
 import { headlineOf, markdown, type Evidence, type PromiseResult, type Report, type Surprise, type Wording } from "./report.ts";
 import { writeWhole, type ReviewFolder } from "./steps.ts";
@@ -73,6 +73,7 @@ export async function runReview(folder: ReviewFolder, options: ReviewOptions): P
     folder.emit("context", { changed: context.changed.map(({ module, name, public: open }) => ({ name: `${module}.${name}`, public: open })), places: comparison.places, diff: cut(comparison.diff, 40_000), tests: context.tests.length });
     const swarm = new Swarm({ label, dirs: comparison.dirs, image: comparison.image, python: comparison.python, roots: comparison.roots, places: comparison.places, words: context.words, numbers: context.numbers });
     const words = ownWords(start.description);
+    const lines = [...linesOf(words, 45), ...linesOf(comparison.docs, 15)];
     const pullText = `<pull_request_text>\n${words}\n</pull_request_text>`;
     const diffText = `<diff>\n${comparison.diff}\n</diff>`;
     const material = `${pullText}\n\n${diffText}\n\n${describeContext(context)}${describeBroken(environment)}`;
@@ -144,8 +145,8 @@ export async function runReview(folder: ReviewFolder, options: ReviewOptions): P
       };
     }
     steps["muninn-promises"] = async (run) => {
-      const promises = await folder.once<Promises>("muninn-promises", () => ravens.tell("muninn-promises", `${pullText}\n\n${comparison.docs ? `<documentation_changes>\n${comparison.docs}\n</documentation_changes>\n\n` : ""}${diffText}\n\n${describeContext(context)}`,
-        (reply) => readPromises(reply, `${words}\n${comparison.docs}`), "Reply with a JSON block with the claims first, exactly in the format from your instructions, then the trials.", under(run)));
+      const promises = await folder.once<Promises>("muninn-promises", () => ravens.tell("muninn-promises", `${pullText}\n\n${comparison.docs ? `<documentation_changes>\n${comparison.docs}\n</documentation_changes>\n\n` : ""}# What it says, line by line\n${lines.map((line, i) => `${i + 1}. ${line}`).join("\n")}\n\n${diffText}\n\n${describeContext(context)}`,
+        (reply) => readPromises(reply, lines), "Reply with a JSON block with the claims first, exactly in the format from your instructions, then the trials.", under(run)));
       folder.emit("promises", { claims: promises.claims, invented: promises.invented });
       return { claims: promises.claims.length };
     };
