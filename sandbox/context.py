@@ -137,7 +137,7 @@ def entries(simple):
                 continue
             seen.add(short)
             offered = name.split(".")[0] in exports
-            if public(name) and (offered or not any(not item["offered"] for item in found[:2])):
+            if public(name) and (offered or public(module_of(path))) and (offered or not any(not item["offered"] for item in found[:2])):
                 item = {"module": exports.get(name.split(".")[0], module_of(path)), "name": name, "signature": signature(trees[path][0], node), "through": [name, *chain][:7], "offered": offered}
                 found.append(item)
             if not offered and len(chain) < 7:
@@ -167,9 +167,10 @@ for name in sorted(os.listdir("/new")):
 
 out, used = [], 0
 for (path, name), sides in changed.items():
-    entry = {"path": path, "module": module_of(path), "name": name, "public": public(name)}
     owner = next(iter(sides.values()))[2]
     top = name.split(".")[0]
+    # A plain name inside a private module is private too, unless the package offers it.
+    entry = {"path": path, "module": module_of(path), "name": name, "public": public(name) and (top in exports or public(module_of(path)))}
     if top in exports:
         entry["exportedFrom"] = exports[top]
     for side in ("old", "new"):
@@ -185,7 +186,10 @@ for (path, name), sides in changed.items():
         init = next((node for node in owner.body if isinstance(node, ast.FunctionDef) and node.name == "__init__"), None)
         entry["class"] = {"name": owner.name, "bases": [ast.unparse(base) for base in owner.bases], "doc": doc[:600], **({"init": signature(text, init)} if init else {})}
     if not entry["public"] or name.split(".")[-1].startswith("__"):
-        entry["entries"] = entries(name.split(".")[-1] if name.split(".")[-1] != "__init__" else name.split(".")[-2] if "." in name else name)
+        # Nobody calls __delitem__ by its name, so look who uses the class.
+        short = name.split(".")[-1]
+        ways = entries(short) if not short.startswith("__") else []
+        entry["entries"] = ways or (entries(name.split(".")[-2]) if "." in name else [])
     out.append(entry)
 
 wanted = {entry["name"].split(".")[-1] for entry in out if not entry["name"].split(".")[-1].startswith("__")}

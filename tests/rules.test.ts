@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { insideJob, readTrials, usesInnerParts } from "../src/flock.ts";
+import { insideJob, readTrials, usesInnerParts, usesPrivateModules } from "../src/flock.ts";
 import { parsePullRequest } from "../src/github.ts";
 import { countVotes, isQuoted, keepsIn, namesOnly, ownWords, readPromises, type Claim, type Fits, type Judged } from "../src/muninn.ts";
 import { headlineOf, markdown, type Evidence, type PromiseResult, type Report, type Surprise } from "../src/report.ts";
@@ -20,8 +20,9 @@ test("reads trials from normal code blocks", () => {
   assert.deepEqual(readTrials(reply).map(({ name }) => name), ["1. None and empty", "sizes"]);
 });
 test("a trial may only do what a caller can do", () => {
-  for (const code of ["x._hidden()", "from lib import _part", "getattr(x, '_level')", "import inspect"]) assert.ok(insideJob(code), code);
-  for (const code of ["class A:\n    def __init__(self):\n        self._n = 1", "x.__class__", "a_b.c_d(1)"]) assert.equal(insideJob(code), undefined, code);
+  for (const code of ["x._hidden()", "from lib import _part", "from lib._a import _part", "getattr(x, '_level')", "import inspect"]) assert.ok(insideJob(code), code);
+  for (const code of ["class A:\n    def __init__(self):\n        self._n = 1", "x.__class__", "a_b.c_d(1)", "from lib._a._b import Part", "import lib._a as a\nimport json"]) assert.equal(insideJob(code), undefined, code);
+  assert.deepEqual(["from lib._a import Part", "import lib._a", "from lib import part_a", "from __future__ import annotations"].map(usesPrivateModules), [true, true, false, false]);
   const project = { packages: ["lib"], offered: ["split"] };
   assert.equal(usesInnerParts("from lib.engine import Splitter\n", project), true);
   assert.equal(usesInnerParts("from lib import split\nfrom lib.api import split\nfrom json.decoder import X\n", project), false);
@@ -62,6 +63,7 @@ test("nothing measured disappears because a model plays it down", () => {
 test("inner parts may change when the public way behaves the same", () => {
   assert.deepEqual(sort([finding(1, "value", "a", true), finding(2)], [judged(1), judged(2)], []).surprises.map(({ finding: { id } }) => id), [2]);
   assert.equal(sort([finding(1, "value", "a", true)], [judged(1)], []).surprises.length, 1);
+  assert.equal(sort([{ ...finding(1, "breaks"), hidden: true }], [judged(1)], []).surprises.length, 0);
 });
 test("a sentence may only name values from the evidence", () => {
   const facts = "import sqlparse x = 'BEGIN\\n;\\nD' ['BEGIN\\n;', 'D']";

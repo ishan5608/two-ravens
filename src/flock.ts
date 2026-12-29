@@ -89,14 +89,15 @@ export function reduce(result: TrialResult): TrialReport {
 /** What the closer look gets to read, or undefined when there's nothing left to do. */
 export function describeRound(trials: Trial[], reports: TrialReport[], unreached: string): string | undefined {
   const broken = reports.filter(({ problem }) => problem);
-  if (broken.length === 0 && !unreached) return undefined;
+  if (broken.length === 0 && !unreached && !reports.some(({ trial, differences }) => differences.length > 0 && usesPrivateModules(trials.find(({ id }) => id === trial)?.code ?? ""))) return undefined;
   const differences = reports.flatMap((report) => report.differences).sort((a, b) => EFFECTS.indexOf(a.effect) - EFFECTS.indexOf(b.effect));
+  const hidden = (difference: Difference) => (usesPrivateModules(trials.find(({ id }) => id === difference.trial)?.code ?? "") ? " Only a private module shows it so far. Find a call of the public API that shows the same." : "");
   return [
     ...broken.slice(0, 6).map(({ trial, problem }) => {
       const { name, code } = trials.find(({ id }) => id === trial)!;
       return `Trial "${name}" didn't work: ${cut(problem!, 400)}\n\`\`\`python\n${code}\n\`\`\``;
     }),
-    ...differences.slice(0, 8).map(({ effect, example }) => `A difference (${effect}) for ${cut(example.x, 200)}: old ${cut(describeOutcome(example.old), 200)}, new ${cut(describeOutcome(example.new), 200)}`),
+    ...differences.slice(0, 8).map((difference) => `A difference (${difference.effect}) for ${cut(difference.example.x, 200)}: old ${cut(describeOutcome(difference.example.old), 200)}, new ${cut(describeOutcome(difference.example.new), 200)}${hidden(difference)}`),
     unreached,
   ].filter(Boolean).join("\n\n");
 }
@@ -110,9 +111,13 @@ export function usesInnerParts(code: string, { packages, offered }: { packages: 
   return false;
 }
 
+/** Whether a trial imports from a private module, such as lib._engine. No caller does, so what only it sees is a hint and no finding. */
+export const usesPrivateModules = (code: string): boolean => /^\s*(?:from|import)\s+[\w.]*\b_(?!_)\w/m.test(code);
+
 /** Why a trial isn't something a caller would do. A difference that only such a trial can see is noise. */
-export function insideJob(code: string): string | undefined {
-  if (/\b(import|from)\s+(inspect|dis|ast)\b|__code__|__signature__|__defaults__|__wrapped__/.test(code)) return "it reads source code or signatures instead of calling the code";
+export function insideJob(text: string): string | undefined {
+  const code = text.replace(/^(\s*)from\s+[\w.]+\s+import/gm, "$1from there import").replace(/^(\s*)import\s+[\w.]+(\s+as\s|\s*$)/gm, "$1import there$2");
+  if (/\b(import|from)\s+(inspect|dis|ast)\b|__code__|__signature__|__defaults__|__wrapped__/.test(text)) return "it reads source code or signatures instead of calling the code";
   const own = new Set([...code.matchAll(/(?:self|cls)\.(_[a-z]\w*)|def (_[a-z]\w*)|class (_\w+)/g)].map((match) => match[1] ?? match[2] ?? match[3]));
   const used = [...code.matchAll(/(?<!self|cls)\.(_(?!_)\w+)|\bimport\b[^\n]*\b(_(?!_)\w+)|["'](_(?!_)[a-z]\w+)["']/g)].map((match) => match[1] ?? match[2] ?? match[3]).filter((name) => !own.has(name));
   return used.length > 0 ? `it uses private names (${[...new Set(used)].slice(0, 3).join(", ")}); callers can't` : undefined;

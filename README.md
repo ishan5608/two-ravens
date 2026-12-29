@@ -36,13 +36,16 @@ needed for private repositories and for posting comments.
 
 ## How it works
 
-1. **Make it run.** Both versions are copied out of git. The project's needs are read without running its setup, installed
-   from ready-made wheels, and the changed modules are imported. If something is missing, it's looked for and installed.
+1. **Make it run.** Both versions are copied out of git. The project's needs are read without running its setup and installed
+   from ready-made wheels, as they were on the day of the change. Then the changed modules are imported. If something is
+   missing, it's looked for and installed. Monorepos, old `setup.py` projects and version files that only a build makes work too.
 2. **Seven agents write trials.** A trial is a small Python file with a list of inputs and one use of the library. Six
    Huginn agents each have one way to break a change: odd values, removed lines, sizes, state, combinations, text. Muninn
-   lists the promises, word for word, and writes trials for them.
+   lists the promises, word for word, and writes trials for them. Sentences like "no behaviour change" are found by code, so
+   the most important promise is never missed.
 3. **The flight.** Every trial runs on both versions. The runner adds hundreds of inputs of its own by changing one thing
-   at a time: `None`, empty, another type, repeated, 40 times longer, words from the diff.
+   at a time: `None`, empty, another type, repeated, 40 times longer, words from the diff. Random numbers, ids, temporary
+   names and the clock are the same for both versions, so chance never looks like a change.
 4. **A closer look.** One more agent sees the results and writes trials for changed lines that no input has reached.
 5. **Settle.** Differences run twice more in new containers. What doesn't come back exactly is dropped. Then each input is
    made as small as possible.
@@ -76,6 +79,9 @@ stopped. It doesn't need an API key.
 The code under review comes from a stranger. It runs in containers without network, secrets or a writable disk, as an
 unprivileged user. Installing uses wheels only, so no code of a package runs while there's a network. The local web server
 answers only to pages it served itself.
+
+Downloaded packages stay in one Docker volume, so the second review of a project starts within seconds. To remove them:
+`docker volume rm two-ravens-packages`.
 
 ## Results
 

@@ -9,7 +9,7 @@ import { ANGLES } from "./angles.ts";
 import { Comparison } from "./comparison.ts";
 import { describeContext, readContext, type Context } from "./context.ts";
 import { docker, type Environment } from "./environment.ts";
-import { LETTERS, describeOutcome, describeRound, describeUnreached, insideJob, readTrials, reduce, usesInnerParts, type TrialReport } from "./flock.ts";
+import { LETTERS, describeOutcome, describeRound, describeUnreached, insideJob, readTrials, reduce, usesInnerParts, usesPrivateModules, type TrialReport } from "./flock.ts";
 import { countVotes, describeClaims, describeInputs, fitSchema, judgeSchema, namesOnly, ownWords, readPromises, type Judged, type Promises } from "./muninn.ts";
 import { Ravens, type TraceParent } from "./ravens.ts";
 import { headlineOf, markdown, type Evidence, type PromiseResult, type Report, type Surprise, type Wording } from "./report.ts";
@@ -222,7 +222,7 @@ export async function runReview(folder: ReviewFolder, options: ReviewOptions): P
         };
         return {
           kept: kept.map(({ claim, difference, also }) => ({ claim, difference, evidence: evidenceOf(difference, also) })),
-          findings: findings.map(({ difference, also }, i) => ({ id: i + 1, plain: plainTitle(difference), inner: isInner(difference), difference, evidence: evidenceOf(difference, also) })),
+          findings: findings.map(({ difference, also }, i) => ({ id: i + 1, plain: plainTitle(difference), inner: isInner(difference), hidden: usesPrivateModules(flights().trials.find(({ id }) => id === difference.trial)!.code), difference, evidence: evidenceOf(difference, also) })),
         };
       });
       folder.emit("evidence", { findings: findings.length });
@@ -275,7 +275,7 @@ export async function runReview(folder: ReviewFolder, options: ReviewOptions): P
         return {
           title: start.title, ...(start.pull ? { pull: start.pull } : {}), baseSha: start.baseSha, headSha: start.headSha,
           ...headlineOf(promises, surprises, inputs, unreached.length + skipped), promises, surprises,
-          minor: sorted.minor.map(({ id, plain, evidence }) => ({ id, title: plain, x: evidence.x })),
+          minor: sorted.minor.map(({ id, plain, hidden, evidence }) => ({ id, title: hidden ? `Only inside the library: ${plain}` : plain, x: evidence.x })),
           skipped,
           counts: { inputs, changed: reports.reduce((sum, { marks }) => sum + [...marks].filter((mark) => mark !== "." && mark !== LETTERS.message && mark !== LETTERS.rounding).length, 0), trials: trials.length, differences: reports.reduce((sum, one) => sum + one.differences.length, 0), confirmed: settled.length },
           unreached, ...(Object.keys(environment.broken).length > 0 ? { note: `Part of the change can't be loaded here. ${Object.entries(environment.broken).slice(0, 3).map(([name, why]) => `${name}: ${why}`).join(" ")}${environment.note ? ` ${environment.note}` : ""}` } : {}), models: { ...(provider.answered ?? {}) },
@@ -356,7 +356,7 @@ const describeBroken = ({ broken }: Environment) => (Object.keys(broken).length 
 /** How many kinds of difference got a place among the ones that were looked at. */
 const pickedKinds = (reports: TrialReport[]) => kindsOf(pick(reports.flatMap((one) => one.differences))).size;
 
-export interface Finding { id: number; /** A title that code wrote. */ plain: string; inner: boolean; evidence: Evidence; difference: Difference }
+export interface Finding { id: number; /** A title that code wrote. */ plain: string; inner: boolean; /** Seen only through a private module, so no caller can meet it. */ hidden?: boolean; evidence: Evidence; difference: Difference }
 export interface Evidenced { kept: { claim: number; evidence: Evidence; difference: Difference }[]; findings: Finding[] }
 
 /** The most telling example first: the worst effect, then one that somebody wrote, then a short one. */
@@ -405,7 +405,7 @@ export function sort(findings: Finding[], verdicts: Judged[], decisions: string[
   const minor: Finding[] = [];
   const places = new Map<number, "shown" | "minor">();
   for (const finding of findings) {
-    const { id, inner, evidence } = finding;
+    const { id, inner, hidden, evidence } = finding;
     const judged = verdicts.find((one) => one.id === id);
     const loud = ["breaks", "hangs", "loses"].includes(evidence.effect);
     // The same error on another input is the same story, whatever the judge says about it.
@@ -416,7 +416,7 @@ export function sort(findings: Finding[], verdicts: Judged[], decisions: string[
     }
     const matters = !judged ? (loud ? "medium" : "low") : loud && judged.matters === "low" ? "medium" : judged.matters;
     // Inner parts may change, as long as what the library offers to its users behaves the same.
-    const small = judged?.input === "invalid" || matters === "low" || (inner && findings.some((other) => !other.inner));
+    const small = judged?.input === "invalid" || matters === "low" || hidden || (inner && findings.some((other) => !other.inner));
     places.set(id, small ? "minor" : "shown");
     if (small) minor.push(finding);
     else surprises.push({ finding, ...(judged ? { judged } : {}), matters });
