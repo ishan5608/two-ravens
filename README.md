@@ -58,11 +58,12 @@ It's one [Omega](https://github.com/future-agi) workflow. Agents propose, code d
 ## The screen
 
 Every mark is one input that ran on both versions: short and grey for the same result, tall for a different one. Red marks
-belong to a finding, gold ones to a promise. Tall grey ones differ too, but the check doesn't record which finding or promise
-they belong to, so the screen doesn't guess. Point at a mark to see where it came from, and click to open it.
+belong to a finding, gold ones to a promise. Tall grey ones differ too, but they are small, or don't clearly belong to one
+finding or promise, so the screen doesn't guess. Point at a mark to see where it came from, and click to open it.
 
 Everything works by keyboard: `C` comment, `I` intended, `S` skip, `U` undo, `1` to `9` open a finding, `T` light or dark, `?`
-shows them all. Decisions are sent once, after the last one, and only after five seconds in which `U` takes them back.
+shows them all. You can edit your part of the comment before it's
+posted. Decisions are sent once, after the last one, and only after five seconds in which `U` takes them back.
 
 ## Why it can't bluff
 

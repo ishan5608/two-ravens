@@ -108,7 +108,8 @@ async function handle(request: IncomingMessage, response: ServerResponse): Promi
     if (folder.worker) return send(409, { error: "This review is already running." });
     const answer = action === "decide" ? ((await body(request)) as MaintainerAnswer) : undefined;
     if (action === "decide" && !folder.saved("report")) return send(409, { error: "This review isn't finished yet." });
-    startWorker(folder, answer && { comment: answer.comment.map(Number), intended: answer.intended.map(({ id: number, reason }) => ({ id: Number(number), reason: String(reason ?? "").slice(0, 500) })), post: answer.post === true });
+    if (answer?.text !== undefined && (typeof answer.text !== "string" || answer.text.length > 30_000)) return send(400, { error: "The comment is too long. At most 30,000 characters fit." });
+    startWorker(folder, answer && { ...(answer.text ? { text: answer.text } : {}), comment: answer.comment.map(Number), intended: answer.intended.map(({ id: number, reason }) => ({ id: Number(number), reason: String(reason ?? "").slice(0, 500) })), post: answer.post === true });
     return send(202, { started: true });
   }
   return send(404, { error: "Not found" });

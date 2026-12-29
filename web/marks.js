@@ -43,10 +43,10 @@ export function marksOf(trials, owners = new Map()) {
     for (const id of group.trials) {
       const { marks } = trials.get(id);
       const mine = owners.get(id);
-      for (const letter of marks) {
+      for (const [place, letter] of [...marks].entries()) {
         letters.push(letter);
         trialOf.push(id);
-        owner.push(mine?.get(letter) ?? 0);
+        owner.push(mine?.get(place) ?? mine?.get(letter) ?? 0);
       }
     }
     group.n = letters.length - group.from;
@@ -80,6 +80,16 @@ export function ownersOf(report, settled, trials) {
     if (shared.has(key)) continue;
     const [trial, letter] = key.split(" ");
     owners.set(Number(trial), (owners.get(Number(trial)) ?? new Map()).set(letter, owner));
+  }
+  return owners;
+}
+
+/** The same from what the check itself says, by the place of each mark in its trial. Newer checks record it. */
+export function ownersFrom(links) {
+  const owners = new Map();
+  for (const { owner, trial, marks } of links) {
+    if (!owners.has(trial)) owners.set(trial, new Map());
+    for (const place of marks) owners.get(trial).set(place, owner);
   }
   return owners;
 }

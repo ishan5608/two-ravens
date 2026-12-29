@@ -4,9 +4,9 @@ import { test } from "node:test";
 import { markdown, type Evidence, type Report } from "../src/report.ts";
 // The page is plain JavaScript without a build step, so the browser and this test load the same files.
 const load = (name: string) => import(new URL(`../web/${name}.js`, import.meta.url).href) as Promise<any>;
-const { isDifferent, layout, markAt, marksOf, ownersOf, pathOf, searchOf } = await load("marks");
+const { isDifferent, layout, markAt, marksOf, ownersFrom, ownersOf, pathOf, searchOf } = await load("marks");
 const { callsOf, itemsOf, rowsOf } = await load("values");
-const { commentOf } = await load("comment");
+const { commentOf, sectionOf } = await load("comment");
 
 const evidence = (more: Partial<Evidence> = {}): Evidence => ({ effect: "breaks", count: 3, x: "(None, 1)", old: "0", new: "raised TypeError: no", script: "from shapes import area\nprint(area(None, 1))", checked: true, also: ["(None, 2)", "`x`\n1"], ...more });
 const report = (more: Partial<Report> = {}): Report => ({
@@ -22,6 +22,12 @@ test("the comment on the page is the comment that gets posted", () => {
   assert.equal(commentOf(plain, [1]), markdown(plain, { surprises: [1] }));
 });
 
+test("only the part a person rewrote changes in the comment", () => {
+  const own = sectionOf(report().surprises[0]);
+  assert.equal(commentOf(report(), [1, 4], new Map([[1, "My words"]])), commentOf(report(), [1, 4]).replace(own, "My words"));
+  assert.equal(commentOf(report(), [1], new Map([[1, "  "]])), commentOf(report(), [1]));
+});
+
 const trials = () => new Map<number, { name: string; marks: string; code: string }>([[1, { name: "promise 1: speed", marks: "..vv", code: "" }], [2, { name: "odd values: None", marks: ".b.bbm", code: "" }], [3, { name: "closer look: more", marks: "bv", code: "" }]]);
 const settled = [{ id: 1, trial: 2, effect: "breaks", count: 3, x: "(None, 1)" }, { id: 2, trial: 1, effect: "value", count: 2, x: "7" }];
 test("a mark belongs to a finding only when that is certain", () => {
@@ -29,6 +35,7 @@ test("a mark belongs to a finding only when that is certain", () => {
   const sorted = marks();
   assert.deepEqual([sorted.letters.join(""), sorted.owner], [".b.bbmbv..vv", [0, 1, 0, 1, 1, 0, 0, 0, 0, 0, -1, -1]]);
   assert.deepEqual(sorted.groups.filter(({ n }: { n: number }) => n > 0).map(({ name, n }: { name: string; n: number }) => [name, n]), [["odd values", 6], ["a closer look", 2], ["the promises", 4]]);
+  assert.deepEqual(marksOf(trials(), ownersFrom([{ owner: 1, trial: 2, marks: [1, 3] }, { owner: -1, trial: 3, marks: [1] }])).owner, [0, 1, 0, 1, 0, 0, 0, -1, 0, 0, 0, 0]);
   // One more of the same kind in that trial, and nobody can say which three are meant.
   const more = trials();
   more.get(2)!.marks += "b";

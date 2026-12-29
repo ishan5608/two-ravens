@@ -13,6 +13,7 @@ import { LETTERS, describeOutcome, describeRound, describeUnreached, insideJob, 
 import { countVotes, describeClaims, claimsOf, describeInputs, fitSchema, judgeSchema, linesOf, namesOnly, ownWords, readClaimTrials, readingSchema, type Judged, type Promises, type Reading } from "./muninn.ts";
 import { Ravens, type TraceParent } from "./ravens.ts";
 import { headlineOf, markdown, type Evidence, type PromiseResult, type Report, type Surprise, type Wording } from "./report.ts";
+import { linksOf } from "./links.ts";
 import { writeWhole, type ReviewFolder } from "./steps.ts";
 import { EFFECTS, Swarm, effectOf, kindsOf, pick, type Difference, type Flight as Flight_, type Outcome, type Trial } from "./swarm.ts";
 import type { WordingChecker } from "./wording.ts";
@@ -20,7 +21,7 @@ import type { WordingChecker } from "./wording.ts";
 interface Flight { trials: Trial[]; reports: TrialReport[] }
 
 /** What the maintainer decided, by the numbers of the surprises. */
-export interface MaintainerAnswer { comment: number[]; intended: { id: number; reason: string }[]; post: boolean }
+export interface MaintainerAnswer { comment: number[]; intended: { id: number; reason: string }[]; post: boolean; /** The comment as the maintainer edited it. */ text?: string }
 
 export interface ReviewOptions {
   provider: ModelProvider & { readonly answered?: Record<string, number> };
@@ -290,7 +291,17 @@ export async function runReview(folder: ReviewFolder, options: ReviewOptions): P
         };
       });
       writeWhole(join(folder.path, "report.md"), markdown(result));
-      folder.emit("report", { report: result });
+      const { findings } = have<Evidenced>("evidence");
+      const { folded } = sort(findings, have<{ findings: Judged[] }>("muninn-judge").findings, start.decisions);
+      const shown = new Set(result.surprises.map(({ id }) => id));
+      const kept = new Set(result.promises.filter(({ kind, verdict }) => kind === "changes" && verdict === "kept").map(({ id }) => id));
+      const findingOf = (trial: number, index: number) => {
+        const found = findings.find(({ difference }) => difference.trial === trial && (difference.steps?.[0] ?? difference.inputs[0]) === index)?.id ?? 0;
+        const whole = folded.get(found) ?? found;
+        return shown.has(whole) ? whole : 0;
+      };
+      const links = linksOf(flights().reports, have<Difference[]>("settle"), have<number[][]>("muninn-fit"), findingOf).filter(({ owner }) => owner > 0 || kept.has(-owner));
+      folder.emit("report", { report: result, links });
       return { headline: result.headline };
     };
     steps.comment = async () => {
@@ -301,7 +312,7 @@ export async function runReview(folder: ReviewFolder, options: ReviewOptions): P
           const surprise = result.surprises.find((one) => one.id === id);
           if (surprise) await options.remember?.(`Intended: ${surprise.title}${reason ? ` Reason: ${reason}` : ""}`);
         }
-        const body = answer.comment.length > 0 ? markdown(result, { surprises: answer.comment }) : undefined;
+        const body = answer.comment.length > 0 ? answer.text || markdown(result, { surprises: answer.comment }) : undefined;
         if (body) writeWhole(join(folder.path, "comment.md"), body);
         const link = body && answer.post && options.post ? await options.post(body) : undefined;
         return { ...(body ? { body } : {}), ...(link ? { link } : {}), remembered: answer.intended.length };
@@ -408,7 +419,8 @@ export function assign(differences: Difference[], fits: number[][]): { kept: { c
  * Decides what a person has to see. The model says what matters, but it can't make anything measured disappear: what it
  * leaves out or plays down is listed as small, and an error or lost data is never small.
  */
-export function sort(findings: Finding[], verdicts: Judged[], decisions: string[]): { surprises: { finding: Finding; judged?: Judged; matters: "high" | "medium" | "low" }[]; minor: Finding[] } {
+export function sort(findings: Finding[], verdicts: Judged[], decisions: string[]): { surprises: { finding: Finding; judged?: Judged; matters: "high" | "medium" | "low" }[]; minor: Finding[]; /** Findings that repeat another one, and which. */ folded: Map<number, number> } {
+  const folded = new Map<number, number>();
   const surprises: { finding: Finding; judged?: Judged; matters: "high" | "medium" | "low" }[] = [];
   const minor: Finding[] = [];
   const places = new Map<number, "shown" | "minor">();
@@ -419,6 +431,9 @@ export function sort(findings: Finding[], verdicts: Judged[], decisions: string[
     // The same error on another input is the same story, whatever the judge says about it.
     const twin = surprises.some(({ finding: other }) => other.evidence.effect === evidence.effect && loud && other.evidence.new === evidence.new) ? "shown" : judged && judged.same_as > 0 && judged.same_as < id ? places.get(judged.same_as) : undefined;
     if (twin) {
+      const same = loud ? surprises.find(({ finding: other }) => other.evidence.effect === evidence.effect && other.evidence.new === evidence.new)?.finding.id : undefined;
+      const into = same ?? judged!.same_as;
+      folded.set(id, folded.get(into) ?? into);
       places.set(id, twin);
       continue;
     }
@@ -430,5 +445,5 @@ export function sort(findings: Finding[], verdicts: Judged[], decisions: string[
     else surprises.push({ finding, ...(judged ? { judged } : {}), matters });
   }
   surprises.sort((a, b) => MATTERS.indexOf(a.matters) - MATTERS.indexOf(b.matters) || EFFECTS.indexOf(a.finding.evidence.effect) - EFFECTS.indexOf(b.finding.evidence.effect));
-  return { surprises: surprises.slice(0, 5), minor: [...minor, ...surprises.slice(5).map(({ finding }) => finding)] };
+  return { surprises: surprises.slice(0, 5), minor: [...minor, ...surprises.slice(5).map(({ finding }) => finding)], folded };
 }

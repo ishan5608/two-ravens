@@ -77,6 +77,11 @@ test("only what the maintainer picked goes into the comment, and only a yes post
   assert.equal(await runReview(quiet, { provider: team(), post, remember, answer: { comment: [first.id], intended: [{ id: second.id, reason: "It was a bug." }], post: false } }), "done");
   assert.deepEqual(posted, []);
   assert.match(readFileSync(join(quiet.path, "comment.md"), "utf8"), /What it doesn't mention/);
+  const own = create("own");
+  await runReview(own, { provider: team() });
+  assert.ok(own.events.some(({ type, links }) => type === "report" && (links as unknown[]).length > 0));
+  await runReview(own, { provider: team(), post, answer: { comment: [first.id], intended: [], post: false, text: "My words" } });
+  assert.equal(readFileSync(join(own.path, "comment.md"), "utf8"), "My words");
   assert.match((await store.list())[0].text, /^Intended: .* Reason: It was a bug\.$/);
   const loud = create("loud");
   await runReview(loud, { provider: team() });

@@ -1,6 +1,6 @@
 // The report page. It draws what the server says about a check: events that arrive live, or a recording of them.
-import { commentOf } from "./comment.js";
-import { EFFECT_OF, PROMISES, SEARCHES, foldName, isDifferent, layout, markAt, marksOf, ownersOf, pathOf, searchOf, subjectOf } from "./marks.js";
+import { commentOf, sectionOf } from "./comment.js";
+import { EFFECT_OF, PROMISES, SEARCHES, foldName, isDifferent, layout, markAt, marksOf, ownersFrom, ownersOf, pathOf, searchOf, subjectOf } from "./marks.js";
 import { createRavens } from "./ravens.js";
 import { callsOf, rowsOf } from "./values.js";
 
@@ -45,7 +45,7 @@ const blank = () => ({
   pid: undefined, caughtUp: false, expecting: 0, failed: undefined, rows: 5, follow: undefined, followAt: 0, huginn: undefined,
   marks: marksOf(new Map()), of: new Map(), place: undefined,
   sel: undefined, cur: -1, hover: -1, peek: 0, seen: false, tab: "result", example: 0, whole: new Set(), writing: false,
-  choices: new Map(), order: [], reasons: new Map(), send: undefined, message: "", copied: "",
+  choices: new Map(), order: [], reasons: new Map(), drafts: new Map(), links: undefined, send: undefined, message: "", copied: "",
 });
 let S = blank();
 let earlier = [];
@@ -73,7 +73,7 @@ const pullNumber = () => /\/pull\/(\d+)/.exec(S.start?.pull ?? "")?.[1];
 const shelf = () => `two-ravens-${S.start?.id}`;
 function remember() {
   try {
-    if (S.choices.size > 0 && !isOver()) localStorage.setItem(shelf(), JSON.stringify({ choices: [...S.choices], reasons: [...S.reasons] }));
+    if (S.choices.size > 0 && !isOver()) localStorage.setItem(shelf(), JSON.stringify({ choices: [...S.choices], reasons: [...S.reasons], drafts: [...S.drafts] }));
     else localStorage.removeItem(shelf());
   } catch {}
 }
@@ -125,7 +125,7 @@ function happen(event) {
     case "wording": note(`wording ${event.sentence}`, `a title that said too much: ${event.sentence}`, "code wrote another"); break;
     case "step": S.steps.set(event.step, event.state === "started" ? S.steps.get(event.step) ?? "started" : event.state); break;
     case "failed": S.failed = event.text; if (S.send?.state === "sending") S.send = { state: "error", text: event.text }; break;
-    case "report": S.report = complete(event.report); break;
+    case "report": Object.assign(S, { report: complete(event.report), links: event.links }); break;
     case "decided": S.decided = event; S.send = { state: "sent" }; remember(); break;
   }
 }
@@ -181,7 +181,7 @@ function update() {
 
 /** What follows from the events: which mark belongs where, and what is open first. */
 function derive(now) {
-  S.marks = marksOf(S.trials, S.report ? ownersOf(S.report, S.settled, S.trials) : undefined);
+  S.marks = marksOf(S.trials, S.report ? (S.links ? ownersFrom(S.links) : ownersOf(S.report, S.settled, S.trials)) : undefined);
   S.of = new Map();
   S.marks.owner.forEach((owner, i) => {
     if (!S.of.has(owner)) S.of.set(owner, []);
@@ -352,6 +352,8 @@ function statusOf(id) {
 const promiseStatus = ({ kind, verdict }) => (kind === "keeps" && verdict === "kept" ? "holds so far" : kind === "keeps" && verdict === "not shown" ? "unclear" : PROMISE[verdict]);
 const isSelected = ({ kind, id }) => S.sel?.kind === kind && S.sel.id === id;
 
+/** All marks that belong to it. Without a record of them, the inputs of the example's own trial. */
+const inputsOf = (owner, evidence) => S.of.get(owner)?.length ?? evidence.count;
 function drawLists(now) {
   const row = (item, key, title, inputs, status, tone) => {
     const on = isSelected(item);
@@ -361,11 +363,11 @@ function drawLists(now) {
     node.append(el("span", { className: "key", textContent: key <= 9 ? key : "" }), el("span", { className: "what" }, soft(title)), el("span", { className: "state" }, el("span", { textContent: inputs }), el("span", { className: tone, textContent: status })));
     return node;
   };
-  const found = surprises().map(({ id, title, evidence }, i) => [{ kind: "finding", id }, i + 1, title, count(evidence.count, "input"), statusOf(id), S.choices.has(id) || S.decided ? "" : "red"]);
+  const found = surprises().map(({ id, title, evidence }, i) => [{ kind: "finding", id }, i + 1, title, count(inputsOf(id, evidence), "input"), statusOf(id), S.choices.has(id) || S.decided ? "" : "red"]);
   const empty = now === "done" ? "Nothing, in what was tried." : now === "running" || now === "opening" ? "Nothing sorted yet." : now === "home" ? "Huginn looks for changes that the text leaves out." : "Nothing sorted before it stopped.";
   fill($("findings"), JSON.stringify([found, S.sel, empty]), () => (found.length > 0 ? found.map((one) => row(...one)) : [el("div", { className: "empty", textContent: empty })]));
 
-  const promises = tested().map((claim, i) => [{ kind: "promise", id: claim.id }, found.length + i + 1, `“${claim.quote}”`, claim.evidence && claim.kind === "changes" ? count(claim.evidence.count, "input") : "", promiseStatus(claim), claim.verdict === "kept" ? "gold" : ""]);
+  const promises = tested().map((claim, i) => [{ kind: "promise", id: claim.id }, found.length + i + 1, `“${claim.quote}”`, claim.evidence && claim.kind === "changes" ? count(inputsOf(-claim.id, claim.evidence), "input") : "", promiseStatus(claim), claim.verdict === "kept" ? "gold" : ""]);
   const claims = S.report ? [] : (S.claims ?? []).filter(({ kind }) => kind !== "untestable");
   const rest = (S.report?.promises ?? S.claims ?? []).filter(({ kind }) => kind === "untestable");
   const waiting = now === "done" ? "It promises nothing about behaviour." : now === "home" ? "Muninn checks every promise in the text." : now === "running" || now === "opening" ? "Reading the pull request." : "Not finished.";
@@ -501,7 +503,7 @@ function paneMark() {
   const different = isDifferent(letter);
   const examples = trial.examples.filter(({ effect }) => effect === EFFECT_OF[letter]);
   const example = examples[S.example % Math.max(1, examples.length)];
-  const top = different ? [heading(KIND[letter]), why(`${place} It isn’t sorted: the check looks closely at one input of each kind, and doesn’t record which others are of the same kind.`)] : [heading(letter === "." ? "The same in both versions" : KIND[letter]), why(`${place} There is nothing to decide here.`)];
+  const top = different ? [heading(KIND[letter]), why(`${place} It isn’t sorted: ${S.links ? "its kind of difference was judged small, or wasn’t clearly one finding or promise." : "this check didn’t record which finding or promise it belongs to."}`)] : [heading(letter === "." ? "The same in both versions" : KIND[letter]), why(`${place} There is nothing to decide here.`)];
   const bar = tabs([["result", "Result"], ["script", "Script"]]);
   if (S.tab === "script") return [bar, ...top, ...scriptTab(`The trial it belongs to: ${oneLine(subjectOf(trial.name))}.`, trial.code)];
   const step = (by, label, d) => button(document.createRange().createContextualFragment(`<svg width="8" height="14" aria-hidden="true"><path d="${d}"/></svg>`), label, () => { S.example = (S.example + by + examples.length) % examples.length; refresh("view"); }, { className: "btn", "aria-label": label });
@@ -514,13 +516,16 @@ function paneMark() {
   ];
 }
 
+const wholeComment = () => commentOf(S.report, decisions("comment"), S.drafts);
 function draft() {
-  const ids = [...decisions("comment"), S.sel.id].sort((a, b) => a - b);
+  const { id } = S.sel;
   const number = pullNumber();
+  const own = sectionOf(surprises().find((one) => one.id === id));
+  const text = el("textarea", { className: "draft", id: "draft", rows: 14, spellcheck: false, maxLength: 12_000, value: S.drafts.get(id) ?? own, oninput: ({ target }) => { S.drafts[target.value.trim() && target.value !== own ? "set" : "delete"](id, target.value); } });
   return [
-    el("p", { className: "note", id: "draft-name", textContent: number ? `The comment on pull request ${number}` : "The comment" }),
-    el("div", { className: "draft", id: "draft", tabIndex: 0, role: "document", "aria-labelledby": "draft-name", textContent: commentOf(S.report, ids).trim() }),
-    small(number ? `It posts from your GitHub account, as one comment, after your last decision. You get ${SECONDS} seconds to undo.` : `There is no pull request to post it on, so it’s saved on this computer after your last decision. You get ${SECONDS} seconds to undo.`),
+    el("label", { className: "note", id: "draft-name", for: "draft", style: "display:block", textContent: number ? `Comment on pull request ${number}` : "Comment" }),
+    text,
+    small(number ? `It posts from your GitHub account after your last decision, together with the verdict and the promises. You get ${SECONDS} seconds to undo.` : `There is no pull request to post it on, so it’s saved on this computer after your last decision. You get ${SECONDS} seconds to undo.`),
   ];
 }
 
@@ -534,14 +539,14 @@ function paneDone() {
     return el("div", {}, el("span", { textContent: title }), el("span", { className: "muted", textContent: S.choices.get(id) === "comment" && !decided ? "in the comment" : statusOf(id) }), input);
   };
   const failed = send?.state === "error" && !decided;
-  const paste = decided?.body && !decided.link ? decided.body : failed && decisions("comment").length > 0 ? commentOf(S.report, decisions("comment")) : undefined;
+  const paste = decided?.body && !decided.link ? decided.body : !decided && decisions("comment").length > 0 ? wholeComment() : undefined;
   return [
     heading(failed ? "It couldn’t be sent." : "That’s everything the ravens brought back."),
     failed ? why(send.text) : null,
     decided?.link ? el("p", { className: "why" }, "The comment is posted: ", el("a", { href: decided.link, textContent: decided.link })) : null,
     decided?.remembered > 0 ? why(`${count(decided.remembered, "decision")} remembered for this project.`) : null,
     el("div", { className: "lines" }, list.map(line)),
-    paste ? el("p", { className: "note", textContent: decided ? "The comment, saved and not posted:" : "The comment, to paste it yourself:" }) : null,
+    paste ? el("p", { className: "note", textContent: decided ? "The comment, saved and not posted:" : failed ? "The comment, to paste it yourself:" : "The whole comment:" }) : null,
     paste ? el("div", { className: "draft", tabIndex: 0, textContent: paste.trim() }) : null,
     el("div", { className: "after" }, paste ? copyButton("Copy comment", () => paste.trim()) : copyButton("Copy summary", () => `${S.start.title}\n${S.report.headline}\n${list.map(({ id, title }) => `- ${title}: ${statusOf(id)}`).join("\n")}`)),
   ];
@@ -593,7 +598,7 @@ function drawFooter(now) {
     const mine = S.sel?.kind === "finding" ? S.choices.get(S.sel.id) : undefined;
     const rest = undecided();
     if (S.writing) {
-      words = "This is what will be posted. Nothing is posted yet.";
+      words = "Edit it as you like. Nothing is posted yet.";
       actions = [action("Cancel", "", () => { S.writing = false; refresh("view"); }), action(pullNumber() ? "Post comment" : "Save comment", /Mac|iP/.test(navigator.platform) ? "⌘ ↵" : "ctrl ↵", () => decide("comment"), true)];
     } else if (send?.state === "waiting") {
       const what = decisions("comment").length > 0 && S.start.pull ? "Your comment goes out" : "Your decisions are saved";
@@ -699,6 +704,7 @@ function write() {
   refresh("view");
   requestAnimationFrame(() => requestAnimationFrame(() => {
     $("draft")?.focus({ preventScroll: true });
+    $("draft")?.setSelectionRange(0, 0);
     $("draft-name")?.scrollIntoView({ block: "start" });
   }));
 }
@@ -751,7 +757,8 @@ function hold(on) {
 }
 async function deliver() {
   const comment = decisions("comment");
-  const answer = { comment, intended: decisions("intended").map((id) => ({ id, reason: (S.reasons.get(id) ?? "").trim() })), post: comment.length > 0 && Boolean(S.start.pull) };
+  const edited = comment.some((id) => S.drafts.has(id));
+  const answer = { ...(edited ? { text: wholeComment() } : {}), comment, intended: decisions("intended").map((id) => ({ id, reason: (S.reasons.get(id) ?? "").trim() })), post: comment.length > 0 && Boolean(S.start.pull) };
   Object.assign(S, { send: { state: "sending" }, message: "" });
   refresh("view");
   try {
@@ -839,13 +846,13 @@ function show(id, isNew = false) {
   source.addEventListener("start", (message) => {
     const start = JSON.parse(message.data);
     // The server sends everything again after a break. What the person did in the meantime stays.
-    const { sel, cur, tab, seen, writing, choices, order, reasons, send, expecting } = S;
+    const { sel, cur, tab, seen, writing, choices, order, reasons, drafts, send, expecting } = S;
     const same = S.start?.id === start.id;
-    S = Object.assign(blank(), { start, expecting }, same ? { sel, cur, tab, seen, writing, choices, order, reasons, send } : {});
+    S = Object.assign(blank(), { start, expecting }, same ? { sel, cur, tab, seen, writing, choices, order, reasons, drafts, send } : {});
     if (!same) {
       try {
         const saved = JSON.parse(localStorage.getItem(shelf()));
-        if (saved && !start.decided) Object.assign(S, { choices: new Map(saved.choices), order: saved.choices.map(([one]) => one), reasons: new Map(saved.reasons) });
+        if (saved && !start.decided) Object.assign(S, { choices: new Map(saved.choices), order: saved.choices.map(([one]) => one), reasons: new Map(saved.reasons), drafts: new Map(saved.drafts ?? []) });
       } catch {}
     }
     if (document.activeElement !== $("link")) $("link").value = start.pull ?? "";
@@ -934,7 +941,7 @@ document.addEventListener("keydown", (event) => {
   if (event.metaKey || event.ctrlKey || event.altKey) return;
   const slider = tagName === "INPUT" && type === "range";
   if ((tagName === "INPUT" && !slider) || tagName === "TEXTAREA" || tagName === "SELECT") {
-    if (event.key === "Escape") go(() => event.target.blur());
+    if (event.key === "Escape") go(() => { event.target.blur(); if (S.writing) { S.writing = false; refresh("view"); } });
     return;
   }
   if (slider && event.key.startsWith("Arrow")) return;

@@ -69,6 +69,8 @@ export interface TrialReport {
   trial: number;
   given: number;
   marks: string;
+  /** The inputs' own numbers behind the marks, when some inputs were dropped in between. */
+  order?: number[];
   differences: Difference[];
   reached: number[];
   /** Why the trial is no use as it is. */
@@ -82,6 +84,7 @@ export function reduce(result: TrialResult): TrialReport {
     trial: result.trial, given: result.given, differences: group(result),
     marks: result.flights.map(({ old, new: now }) => { const effect = effectOf(old, now); return effect ? LETTERS[effect] : "."; }).join(""),
     reached: [...new Set(result.flights.flatMap(({ places }) => places))].sort((a, b) => a - b),
+    ...(result.flights.some(({ index }, i) => index !== i) ? { order: result.flights.map(({ index }) => index) } : {}),
     ...(useless ? { problem: useless } : {}),
   };
 }
