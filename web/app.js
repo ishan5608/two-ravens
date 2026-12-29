@@ -1,5 +1,5 @@
 // The report page. It draws what the server says about a check: events that arrive live, or a recording of them.
-import { linesOfDiff, piecesOf } from "./code.js";
+import { linesOfDiff, piecesOf, withPieces } from "./code.js";
 import { commentOf, sectionOf } from "./comment.js";
 import { FRAMES } from "./frames.js";
 import { createDrop, gel, growFrom, springs } from "./gel.js";
@@ -9,6 +9,7 @@ import { blocksOf } from "./markdown.js";
 import { EFFECT_OF, PROMISES, SEARCHES, foldName, isDifferent, layout, markAt, marksOf, ownersFrom, ownersOf, pathOf, searchOf, subjectOf } from "./marks.js";
 import { COLOURS, createRavens } from "./ravens.js";
 import { drawRidges } from "./ridges.js";
+import { floatingScroll } from "./scroll.js";
 import { callsOf, partsOf, rowsOf } from "./values.js";
 
 const $ = (id) => document.getElementById(id);
@@ -695,18 +696,19 @@ function sides(before, after, script, tone) {
   return el("div", { className: "sides" }, side("Before", baseSha, old, now, ""), side("After", headSha, now, old, tone));
 }
 /** Code in the colours of its pieces. */
-const inked = (code) => piecesOf(code).map(({ kind, text }) => (kind ? el("span", { className: `c-${kind}`, textContent: text }) : text));
+const ink = (pieces) => pieces.map(({ kind, text }) => (kind ? el("span", { className: `c-${kind}`, textContent: text }) : text));
+const inked = (code) => ink(piecesOf(code));
 const calls = (lines, name) => el("div", { className: "call well" }, el("span", { textContent: name }), el("code", {}, lines.map((line) => el("div", {}, inked(line)))));
 const copyButton = (label, text) => button(S.copied === "yes" ? [icon("i-check"), "Copied"] : S.copied === "no" ? "Copying is blocked here" : label, "copy", () => copy(text()), { className: "btn" });
 const scriptTab = (words, script) => [el("div", { className: "between" }, el("span", { className: "muted", textContent: words }), copyButton("Copy script", () => script)), el("pre", { tabIndex: 0 }, inked(script.trim()))];
 
 function diffTab() {
-  const row = ({ kind, old, now, text }) => (kind === "file" ? el("div", { className: "file", textContent: text })
+  const row = ({ kind, old, now, text, pieces }) => (kind === "file" ? el("div", { className: "file", textContent: text })
     : kind === "part" ? el("div", { className: "part-of" }, /^\s*(async def|def|class)\b/.test(text) ? `in ${text.trim()}` : "")
-    : el("div", { className: `code-line ${kind}` }, el("i", { textContent: old ?? "" }), el("i", { textContent: now ?? "" }), el("i", { textContent: { put: "+", cut: "−" }[kind] ?? "", "aria-label": { put: "added", cut: "removed" }[kind] }), el("code", {}, inked(text || " "))));
+    : el("div", { className: `code-line ${kind}` }, el("i", { textContent: old ?? "" }), el("i", { textContent: now ?? "" }), el("i", { textContent: { put: "+", cut: "−" }[kind] ?? "", "aria-label": { put: "added", cut: "removed" }[kind] }), el("code", {}, text ? ink(pieces) : " ")));
   return [
     small("Everything the pull request changes in the code. The check doesn’t record which of these lines is behind a finding."),
-    el("div", { className: "diff", tabIndex: 0 }, el("div", {}, linesOfDiff(S.diff).map(row))),
+    el("div", { className: "diff", tabIndex: 0 }, el("div", {}, withPieces(linesOfDiff(S.diff)).map(row))),
   ];
 }
 
@@ -1390,6 +1392,7 @@ document.addEventListener("keydown", (event) => {
 
 // ---------- the first look ----------
 drawRidges($("ridges"));
+floatingScroll();
 $("sign").innerHTML = FRAMES.level.map((path, i) => `<path d="${path}" style="fill:var(--${COLOURS[i] ?? "red"})"/>`).join("");
 const [brand, tools] = [document.querySelector(".brand"), document.querySelector(".tools")];
 // Huginn's bubble changes its size with every mark, so it keeps the plain blur of the style sheet.

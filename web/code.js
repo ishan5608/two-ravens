@@ -16,6 +16,48 @@ export function piecesOf(code) {
   return pieces;
 }
 
+const QUOTES = /"""|'''/;
+/** Whether these lines begin inside a long string. Its end looks like a start, but there is no colon or bracket before it. */
+function beginsInside(lines) {
+  const at = lines.findIndex((line) => QUOTES.test(line));
+  if (at < 0) return undefined;
+  const quote = QUOTES.exec(lines[at])[0];
+  const [before, ...after] = lines[at].split(quote);
+  if (after.length !== 1 || after[0].trim() || /[=([{,:]\s*[rbfuRBFU]{0,2}$/.test(before)) return undefined;
+  const above = lines.slice(0, at).findLast((line) => line.trim());
+  return !before.trim() && above !== undefined && /[:([{,=]\s*(#.*)?$/.test(above) ? undefined : quote;
+}
+
+/** The pieces of each line. A string over many lines stays one, also when its start lies above the first of them. */
+export function piecesOfLines(lines) {
+  const quote = beginsInside(lines);
+  const all = [[]];
+  for (const { kind, text } of piecesOf(`${quote ? `${quote}\n` : ""}${lines.join("\n")}`)) {
+    text.split("\n").forEach((part, i) => {
+      if (i > 0) all.push([]);
+      if (part) all.at(-1).push({ kind, text: part });
+    });
+  }
+  return quote ? all.slice(1) : all;
+}
+
+/** Colours the lines of a diff, each part of a file as a whole: once as it was, once as it is now. */
+export function withPieces(lines) {
+  const parts = [[]];
+  for (const line of lines) {
+    if (line.kind === "part" || line.kind === "file") parts.push([]);
+    else parts.at(-1).push(line);
+  }
+  const pieces = new Map();
+  for (const part of parts) {
+    for (const other of ["put", "cut"]) {
+      const side = part.filter(({ kind }) => kind !== other);
+      piecesOfLines(side.map(({ text }) => text)).forEach((one, i) => pieces.set(side[i], one));
+    }
+  }
+  return lines.map((line) => (pieces.has(line) ? { ...line, pieces: pieces.get(line) } : line));
+}
+
 /** The lines of a diff with their numbers in the old and in the new file. */
 export function linesOfDiff(diff) {
   const lines = [];

@@ -97,7 +97,8 @@ test("the page has every place that its script looks for", () => {
   for (const [, id] of code.matchAll(/\$\("([\w-]+)"\)/g)) assert.ok(page.includes(`id="${id}"`) || code.includes(`id: "${id}"`) || code.includes(`id="${id}"`), id);
 });
 
-const { linesOfDiff, piecesOf } = await load("code");
+const { linesOfDiff, piecesOf, piecesOfLines, withPieces } = await load("code");
+const { handleFor } = await load("scroll");
 const { blocksOf, partsOf: markdownParts } = await load("markdown");
 test("colours in code leave every letter where it is", () => {
   const code = "from shapes import area  # it's here\n\nINPUTS = [(None, 1.5), 'it\\'s', \"\"\"two\nlines\"\"\", rb'x']\n\n@wraps\ndef run(x, *, _is=3):\n    return f\"{x!r}\" if not x else area(*x)\n'open";
@@ -107,6 +108,30 @@ test("colours in code leave every letter where it is", () => {
   assert.deepEqual(all("text"), ["'it\\'s'", '"""two\nlines"""', "rb'x'", 'f"{x!r}"', "'open"]);
   assert.deepEqual([all("note"), all("number"), all("name")], [["# it's here"], ["1", "1.5", "3"].slice(1), ["run"]]);
   assert.deepEqual(all("word"), ["from", "import", "None", "def", "return", "if", "not", "else"]);
+});
+test("a docstring stays text on every line, also when it starts above the part that is shown", () => {
+  const kinds = (lines: string[]) => piecesOfLines(lines).map((line: { kind: string; text: string }[]) => line.filter(({ text }) => text.trim()).map(({ kind }) => kind || "-").join(" "));
+  const q = '"""';
+  assert.deepEqual(kinds(["def f():", `    ${q}`, "    Headers and data from it.", "", `    ${q}`, "    return 1"]), ["word name -", "text", "text", "", "text", "word number"]);
+  assert.deepEqual(kinds(["    Headers and data from it.", `    ${q}`, "    return 1"]), ["text", "text", "word number"]);
+  assert.deepEqual(kinds([`X = ${q}`, "a and b", q, "import x"]), ["- text", "text", "text", "word -"]);
+  assert.deepEqual(kinds([`    ${q}One line and done.${q}`, "    return 1"]), ["text", "word number"]);
+  // The old side opens a string that the new side doesn't have: the shared line after it is code again.
+  const lines = withPieces(linesOfDiff(`--- a/a.py\n+++ b/a.py\n@@ -1,3 +1,2 @@\n-x = ${q}\n-a and b${q}\n+x = 1\n return x`));
+  assert.deepEqual(lines.slice(2).map(({ pieces }: any) => pieces[0].kind), ["", "text", "", "word"]);
+  for (const { text, pieces } of lines.slice(2)) assert.equal(pieces.map((one: { text: string }) => one.text).join(""), text);
+});
+test("the theme stays the only class of the page, because the code compares it", () => {
+  for (const name of ["app", "scroll", "liquid", "gel", "glass"]) {
+    const code = readFileSync(new URL(`../web/${name}.js`, import.meta.url), "utf8");
+    assert.doesNotMatch(code, /(documentElement|\bpage)\.classList/, name);
+  }
+});
+test("the handle of the scroll bar covers the whole track, and is gone when everything is in sight", () => {
+  assert.equal(handleFor({ seen: 900, long: 900, at: 0, track: 880 }), undefined);
+  assert.deepEqual(handleFor({ seen: 900, long: 1800, at: 0, track: 880 }), { size: 440, from: 0 });
+  assert.deepEqual(handleFor({ seen: 900, long: 1800, at: 900, track: 880 }), { size: 440, from: 440 });
+  assert.deepEqual(handleFor({ seen: 900, long: 90_000, at: 99_999, track: 880 }), { size: 44, from: 836 });
 });
 test("a diff knows where each line stands in both files", () => {
   const diff = "diff --git a/a.py b/a.py\nindex 1..2 100644\n--- a/a.py\n+++ b/a.py\n@@ -3,3 +3,3 @@ def area(x):\n     a = 1\n--- a comment\n+++ b\n     return a\n\\ No newline at end of file\ndiff --git a/b.py b/b.py\ndeleted file mode 100644\n--- a/b.py\n+++ /dev/null\n@@ -1 +0,0 @@\n-x = 1\n";

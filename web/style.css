@@ -51,6 +51,24 @@ code,pre{font-family:var(--mono);font-variant-ligatures:none}
 .c-note{color:var(--code-note);font-style:italic}
 b code,h3 code,p code{font-size:.92em;letter-spacing:-.02em}
 
+/* ---- scroll bars ---- */
+/* The page's own is a drop of glass over the land (scroll.js). */
+[data-scroll=floats]{scrollbar-width:none}
+[data-scroll=floats]::-webkit-scrollbar{display:none}
+.scroller{position:fixed;inset:10px 0 10px auto;z-index:12;width:18px;visibility:hidden;touch-action:none}
+.scroller.on{visibility:visible}
+.scroller i{position:absolute;top:0;right:5px;width:7px;border-radius:9px;background:linear-gradient(90deg,var(--gleam),transparent 60%),color-mix(in srgb,var(--mark) 78%,transparent);box-shadow:0 2px 8px -2px rgb(0 0 0/.35),inset 0 0 0 .5px var(--rim-2),inset 1px 1px 1px -.5px var(--rim-3);transition:width .4s var(--spring),background-color .2s}
+.scroller:hover i,.scroller.held i{width:11px;background-color:color-mix(in srgb,var(--muted) 45%,var(--mark))}
+/* Inside a box it's the browser's, slim and without arrows. */
+::-webkit-scrollbar{width:14px;height:14px}
+::-webkit-scrollbar-button{display:none;width:0;height:0}
+::-webkit-scrollbar-track,::-webkit-scrollbar-corner{background:none}
+::-webkit-scrollbar-track{margin:12px}
+::-webkit-scrollbar-thumb{border:4px solid transparent;border-radius:9px;background:color-mix(in srgb,var(--mark) 78%,transparent) padding-box;min-width:44px;min-height:44px}
+::-webkit-scrollbar-thumb:hover{border-width:3px;background-color:color-mix(in srgb,var(--muted) 45%,var(--mark))}
+::-webkit-scrollbar-thumb:active{border-width:3px;background-color:var(--ink)}
+@supports not selector(::-webkit-scrollbar){*{scrollbar-width:thin;scrollbar-color:var(--mark) transparent}}
+
 /* ---- the land behind everything ---- */
 #ridges{position:fixed;inset:0;z-index:-1;width:100%;height:100%;background:radial-gradient(70% 46% at 50% 0,var(--moon),transparent),linear-gradient(var(--sky) 20%,var(--fog) 60%);stroke:none}
 
