@@ -1,7 +1,9 @@
 // The report page. It draws what the server says about a check: events that arrive live, or a recording of them.
+import { linesOfDiff, piecesOf } from "./code.js";
 import { commentOf, sectionOf } from "./comment.js";
 import { FRAMES } from "./frames.js";
 import { bendingFilter, glass } from "./glass.js";
+import { blocksOf } from "./markdown.js";
 import { EFFECT_OF, PROMISES, SEARCHES, foldName, isDifferent, layout, markAt, marksOf, ownersFrom, ownersOf, pathOf, searchOf, subjectOf } from "./marks.js";
 import { COLOURS, createRavens } from "./ravens.js";
 import { drawRidges } from "./ridges.js";
@@ -63,12 +65,14 @@ const blank = () => ({
   start: undefined, opening: false, trials: new Map(), back: new Map(), steps: new Map(), workers: [], log: [], claims: undefined, settled: [], report: undefined, decided: undefined, diff: "",
   pid: undefined, caughtUp: false, expecting: 0, failed: undefined, rows: 10, follow: undefined, followAt: 0, huginn: undefined,
   marks: marksOf(new Map()), of: new Map(), place: undefined,
-  sel: undefined, cur: -1, hover: -1, near: false, touch: false, peek: 0, seen: false, tab: "result", example: 0, whole: new Set(), writing: false,
-  choices: new Map(), order: [], reasons: new Map(), drafts: new Map(), links: undefined, send: undefined, message: "", copied: "",
+  sel: undefined, cur: -1, hover: -1, near: false, touch: false, peek: 0, only: "", seen: false, tab: "result", example: 0, whole: new Set(), writing: false,
+  choices: new Map(), order: [], reasons: new Map(), drafts: new Map(), links: undefined, send: undefined, message: "", copied: "", raw: false, preview: false, began: 0, quick: false,
 });
 let S = blank();
 let earlier = [];
-let replaying;
+let served = true; // whether there is a server that can check something, or only recordings
+let replaying; // the name of the recording on screen
+let wanted; // what the address asks to open
 
 function phase() {
   if (!S.start) return S.opening ? "opening" : "home";
@@ -83,7 +87,7 @@ const tested = () => (S.report?.promises ?? []).filter(({ kind }) => kind !== "u
 const items = () => [...surprises().map(({ id }) => ({ kind: "finding", id })), ...tested().map(({ id }) => ({ kind: "promise", id }))];
 const ownerOf = (sel) => (sel?.kind === "finding" ? sel.id : sel?.kind === "promise" ? -sel.id : 0);
 const marksOfSelection = () => S.of.get(ownerOf(S.sel)) ?? [];
-const isOver = () => Boolean(S.decided) || ["sending", "sent"].includes(S.send?.state);
+const isOver = () => Boolean(S.decided) || ["sending", "sent", "tried"].includes(S.send?.state);
 const undecided = () => surprises().filter(({ id }) => !S.choices.has(id));
 const decisions = (how) => [...S.choices].filter(([, choice]) => choice === how).map(([id]) => id);
 const pullNumber = () => /\/pull\/(\d+)/.exec(S.start?.pull ?? "")?.[1];
@@ -91,6 +95,7 @@ const pullNumber = () => /\/pull\/(\d+)/.exec(S.start?.pull ?? "")?.[1];
 /** Decisions survive a reload, until they are sent. */
 const shelf = () => `two-ravens-${S.start?.id}`;
 function remember() {
+  if (replaying) return;
   try {
     if (S.choices.size > 0 && !isOver()) localStorage.setItem(shelf(), JSON.stringify({ choices: [...S.choices], reasons: [...S.reasons], drafts: [...S.drafts] }));
     else localStorage.removeItem(shelf());
@@ -109,6 +114,7 @@ function happen(event) {
   switch (event.type) {
     case "worker":
       S.workers.push({ pid: event.pid, kept: event.kept.length });
+      S.began = event.t;
       S.failed = undefined;
       for (const [step, state] of S.steps) if (state === "started") S.steps.delete(step);
       for (const step of event.kept) S.steps.set(step, "kept");
@@ -181,8 +187,11 @@ function update() {
   const now = phase();
   if (now === "opening") return; // what's on the page stays until the first events are here
   const turned = scene !== (now === "home" ? "home" : "check");
-  const spots = turned && scene ? ravens.spot() : undefined;
+  const ledge = now === "home" ? $("ask") : tour >= 0 ? TOUR[tour].at() : strip;
+  const moves = $("perch").parentElement !== ledge;
+  const spots = moves && scene ? ravens.spot() : undefined;
   if (turned) setTheScene(now);
+  if (moves) ledge.append($("perch"));
   if (dirty.has("data")) derive(now);
   if (dirty.has("data") || dirty.has("marks")) drawMarks(now);
   if (dirty.has("data") || dirty.has("marks") || dirty.has("view")) {
@@ -197,6 +206,7 @@ function update() {
   if (spots) ravens.come(spots);
   ravens.sleep(now === "failed");
   if (now === "done" && revealed !== S.start.id) reveal();
+  if (now === "done") keepAddress();
   dirty.clear();
   if (document.activeElement === document.body && document.hasFocus()) $("page").focus({ preventScroll: true });
 }
@@ -205,6 +215,8 @@ function update() {
 let revealed;
 function reveal() {
   revealed = S.start.id;
+  // The first result a person ever sees comes with a way around it.
+  if (!hasSeenTour() && surprises().length > 0) setTimeout(() => { if (S.report && tour < 0 && S.sel?.kind === "finding" && S.choices.size === 0 && !S.writing) lead(0); }, 1500);
   if (lessMotion.matches || !S.marks.n) return;
   $("marks").animate([{ clipPath: "inset(-30px 100% -30px -10px)" }, { clipPath: "inset(-30px -10px -30px -10px)" }], { duration: 850, easing: "cubic-bezier(.35,0,.2,1)" });
 }
@@ -217,7 +229,6 @@ function setTheScene(now) {
   const from = form.getBoundingClientRect();
   $("page").dataset.phase = now;
   $(scene === "home" ? "ledge" : "bar").append(form);
-  (scene === "home" ? form : strip).append($("perch"));
   const to = form.getBoundingClientRect();
   if (!first && from.width > 0 && to.width > 0 && !lessMotion.matches) form.animate([{ transformOrigin: "0 0", transform: `translate(${from.left - to.left}px, ${from.top - to.top}px) scale(${from.width / to.width}, ${from.height / to.height})` }, { transformOrigin: "0 0", transform: "none" }], { duration: 560, easing: "cubic-bezier(.3,1.25,.4,1)" });
   for (const one of dirty) if (one === "view" || one === "marks") dirty.add("data");
@@ -235,7 +246,10 @@ function derive(now) {
   arrange(now);
   if (now === "done" && !S.sel) {
     const [first] = undecided();
-    if (first && !S.decided) choose({ kind: "finding", id: first.id });
+    const asked = items().find(({ kind, id }) => wanted?.kind === kind && wanted.id === id);
+    wanted = undefined;
+    if (asked) choose(asked);
+    else if (first && !S.decided) choose({ kind: "finding", id: first.id });
     else S.sel = surprises().length > 0 ? { kind: "done" } : { kind: "nothing" };
   }
 }
@@ -254,19 +268,24 @@ function drawHeader(now) {
   const { start } = S;
   $("page").dataset.phase = now;
   $("check").disabled = Boolean(S.starting);
-  fill($("check"), String(Boolean(S.starting)), () => [S.starting ? icon("s-busy", "spins") : "Check"]);
-  $("check").setAttribute("aria-label", S.starting ? "Downloading both versions" : "Check");
+  const does = served ? "Check" : "Look at a finished check";
+  fill($("check"), `${does} ${S.starting}`, () => [S.starting ? icon("s-busy", "spins") : does]);
+  $("check").setAttribute("aria-label", S.starting ? "Downloading both versions" : does);
   const dark = document.documentElement.className === "dark";
   fill($("theme"), String(dark), () => [icon(dark ? "i-sun" : "i-moon")]);
   for (const name of ["aria-label", "title"]) $("theme").setAttribute(name, dark ? "Light colours" : "Dark colours");
-  document.title = start ? `${start.title}, Two Ravens` : "Two Ravens";
-  $("hint").textContent = S.message || "For Python projects on GitHub. Nothing is posted without you.";
-  $("hint").className = S.message ? "" : "muted";
+  document.title = !start ? "Two Ravens" : now === "running" ? `${count(S.marks.n, "input")}, ${start.title}` : now === "done" ? `${start.title}: ${curly(S.report.headline)}` : `${start.title}, Two Ravens`;
+  $("page").classList.toggle("unserved", !served);
+  drawHint();
   $("past").hidden = now === "home" || earlier.length === 0;
   $("recent").hidden = earlier.length === 0;
   fill($("recent-list"), JSON.stringify(earlier), () => earlier.slice(0, 8).map((one) => pastRow(one, "recent")));
   fill($("earlier-list"), JSON.stringify([earlier, start?.id]), () => earlier.map((one) => pastRow(one, "earlier")));
   if (!start) return;
+  fill($("tape"), `${replaying} ${now}`, () => (!replaying ? [] : [
+    "Recording of a real check",
+    now === "done" ? button("Watch it run", "watch", () => play(replaying, true), { className: "link" }) : button("Skip to the result", "watch", () => { S.quick = true; }, { className: "link" }),
+  ]));
   $("title").textContent = cut(titleOf(start), 180);
   const place = start.pull ? `${start.pull.split("/").slice(3, 5).join("/")} #${pullNumber()}` : start.title;
   fill($("where"), `${place} ${start.author}`, () => [start.pull ? el("a", { href: start.pull, textContent: place }) : place, start.author ? ` by ${start.author}` : ""]);
@@ -277,30 +296,73 @@ function drawHeader(now) {
   $("verdict").textContent = verdict;
   $("verdict").classList.toggle("long", verdict.length > 72);
 }
-/** An earlier check, on the start page and in the panel. */
-function pastRow({ id, title, headline, running }, where) {
+/** Under the link field: what was pasted, or what to paste. */
+function drawHint() {
+  const found = linkOf($("link").value);
+  const known = found && earlier.find(({ title, headline }) => headline && title.toLowerCase() === found.name.toLowerCase());
+  const [key, make] = S.message ? [S.message, () => [S.message]]
+    : !served ? ["unserved", () => ["Checks run on your own computer. This copy shows recordings of real ones."]]
+    : known ? [`known ${known.id}`, () => [`You checked this one ${whenOf(known.id, true)}. `, button("Open the result", "known", () => go(`?review=${encodeURIComponent(known.id)}`), { className: "link" }), " or check it again."]]
+    : found ? [found.name, () => [`Pull request ${found.number} of ${found.project}. A check takes one to four minutes.`]]
+    : ["", () => ["For Python projects on GitHub. Nothing is posted without you."]];
+  fill($("hint"), key || "default", make);
+  $("hint").className = key ? "" : "muted";
+}
+/** The pull request a link leads to. */
+function linkOf(text) {
+  const [, owner, repo, number] = /(?:^|\/\/|\s)(?:www\.)?github\.com\/([\w.-]+)\/([\w.-]+)\/pull\/(\d+)/.exec(text) ?? [];
+  return number ? { project: `${owner}/${repo}`, number, name: `${owner}/${repo}#${number}`, link: `https://github.com/${owner}/${repo}/pull/${number}` } : undefined;
+}
+
+/** When a check began: the time today, else the day. */
+function whenOf(id, spoken = false) {
   const [, day, hours, minutes] = /^(\d{4}-\d\d-\d\d)T(\d\d)-(\d\d)/.exec(id) ?? [];
-  const when = day ? new Date(`${day}T${hours}:${minutes}:00Z`).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "";
-  return button([el("b", {}, soft(title)), el("span", { textContent: when }), el("span", { textContent: running ? "Running now" : curly(headline) || "Stopped early" })], `${where} ${id}`, () => {
+  if (!day) return "";
+  const at = new Date(`${day}T${hours}:${minutes}:00Z`);
+  const days = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(at).setHours(0, 0, 0, 0)) / 86_400_000);
+  const time = at.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+  const date = at.toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+  return days === 0 ? (spoken ? `today at ${time}` : time) : days === 1 ? (spoken ? "yesterday" : "Yesterday") : spoken ? `on ${date}` : date;
+}
+/** Red for a change that nobody mentioned, gold for kept promises, open when the check has no clear answer. */
+function signOf({ headline = "", running }) {
+  if (running) return icon("s-busy", "spins");
+  if (/doesn.t mention|says nothing changes, but/i.test(headline)) return icon("s-open", "red");
+  if (/^Does what it says/.test(headline)) return icon("s-yes", "gold");
+  return icon(/^Found no change/.test(headline) ? "s-yes" : "s-unclear", "muted");
+}
+/** An earlier check, on the start page and in the panel. */
+function pastRow(one, where) {
+  const { id, title, headline, running } = one;
+  return button([signOf(one), el("b", {}, soft(title)), el("span", { textContent: whenOf(id) }), el("span", { textContent: running ? "Running now" : curly(headline) || "Stopped early" })], `${where} ${id}`, () => {
     if ($("earlier").matches(":popover-open")) $("earlier").hidePopover();
-    show(id);
+    go(`?review=${encodeURIComponent(id)}`);
   }, { className: "past", "aria-current": id === S.start?.id ? "true" : undefined });
 }
 
+const kindOfMark = (i) => (!isDifferent(S.marks.letters[i]) ? "same" : S.marks.owner[i] > 0 ? "red" : S.marks.owner[i] < 0 ? "kept" : "open");
 function drawLegend(now) {
-  const { letters, owner, n } = S.marks;
+  const { letters, n } = S.marks;
   const sum = { same: 0, nearly: 0, kept: 0, red: 0, open: 0 };
-  for (let i = 0; i < n; i++) sum[isDifferent(letters[i]) ? (owner[i] > 0 ? "red" : owner[i] < 0 ? "kept" : "open") : letters[i] === "." ? "same" : "nearly"]++;
+  for (let i = 0; i < n; i++) sum[letters[i] !== "." && !isDifferent(letters[i]) ? "nearly" : kindOfMark(i)]++;
   const all = S.report?.counts.inputs ?? n;
-  const part = (colour, number, text) => el("span", {}, el("i", { className: colour === "mark" && text.startsWith("the same") ? "short" : "", style: `--of:var(--${colour})` }), el("b", { textContent: fmt(number) }), ` ${text}`);
+  /** Pointing at a part shows only these marks, and a click leads to the first one. */
+  const part = (colour, number, text, only) => {
+    const words = [el("i", { className: only === "same" ? "short" : "", style: `--of:var(--${colour})` }), el("b", { textContent: fmt(number) }), ` ${text}`];
+    if (now === "running" || number === 0) return el("span", {}, words);
+    const node = button(words, `part ${only}`, () => { pin(S.marks.letters.findIndex((_, i) => kindOfMark(i) === only)); lookClosely(); }, { className: "part" });
+    const look = (on) => () => { $("marks").dataset.only = on ? only : ""; };
+    Object.assign(node, { onpointerenter: look(true), onpointerleave: look(false), onfocus: look(true), onblur: look(false) });
+    return node;
+  };
   const done = Boolean(S.report);
   const trials = [...S.back.values()].reduce((one, more) => one + more, 0);
   fill($("legend"), JSON.stringify([now, all, sum, n === 0 && trials]), () => (n === 0 ? [el("span", { textContent: all > 0 ? `${count(all, "input")}, each run on both versions` : trials > 0 ? `${count(trials, "trial")} written, none has run yet` : now === "running" ? "Every input will be a mark here." : "No input was tried." })] : [
     el("span", { textContent: `${count(all, "input")}${done ? "" : " so far"}, each run on both versions` }),
-    part("mark", sum.same + sum.nearly, sum.nearly > 0 ? `the same, ${fmt(sum.nearly)} of them nearly` : "the same"),
-    sum.kept > 0 ? part("gold", sum.kept, "as promised") : null,
-    sum.red > 0 ? part("red", sum.red, "not mentioned") : null,
-    sum.open > 0 || !done ? part("mark", sum.open, done ? "different, but not sorted" : "different") : null,
+    part("mark", sum.same + sum.nearly, sum.nearly > 0 ? `the same, ${fmt(sum.nearly)} of them nearly` : "the same", "same"),
+    sum.kept > 0 ? part("gold", sum.kept, "as promised", "kept") : null,
+    sum.red > 0 ? part("red", sum.red, "not mentioned", "red") : null,
+    sum.open > 0 || !done ? part("mark", sum.open, done ? "different, but not sorted" : "different", "open") : null,
   ]));
 }
 
@@ -394,13 +456,20 @@ function drawHere(now) {
   const large = place.cell === 4;
   const [x, y] = none ? [0, 0] : [place.X[at] + (large ? 2.5 : 1), place.Y[at]];
   const end = close ? y - (S.touch ? 104 : 38) : y - place.row / 2 - 3;
-  $("gaze").setAttribute("d", none || !place.wide || end < -24 ? "" : `M${x} -26V${end}`);
+  const edge = $("perch").offsetTop || -26;
+  $("gaze").setAttribute("d", none || !place.wide || end < edge + 2 ? "" : `M${x} ${edge}V${end}`);
   const ring = none || close || S.sel?.kind === "done" ? { width: 0, height: 0 } : { x: x - (large ? 4.5 : 3.5), y: y - place.row / 2 - 2, width: large ? 9 : 7, height: place.row + 4 };
   for (const [name, value] of Object.entries(ring)) $("here").setAttribute(name, value);
   $("here").style.display = ring.width ? "" : "none";
-  const words = now === "running" ? wordsInFlight() : marks.n === 0 || at >= marks.n ? ["", ""] : (S.hover < 0 && !S.seen) || at < 0 ? ["Each mark is one input, run on both versions", "Point at one, or drag across, to see what was tried."] : wordsFor(at);
+  const words = tour >= 0 ? TOUR[tour].say : now === "running" ? wordsInFlight() : marks.n === 0 || at >= marks.n ? ["", ""] : (S.hover < 0 && !S.seen) || at < 0 ? ["Each mark is one input, run on both versions", "Point at one, or drag across, to see what was tried."] : wordsFor(at);
   $("caption").classList.toggle("empty", !words[0]);
-  for (const box of [$("caption"), $("below")]) words.forEach((text, i) => { box.children[i].textContent = text; });
+  $("caption").classList.toggle("guide", tour >= 0);
+  words.forEach((text, i) => { $("caption").firstChild.children[i].textContent = text; });
+  if (tour < 0) words.forEach((text, i) => { $("below").children[i].textContent = text; });
+  fill($("ways"), String(tour), () => (tour < 0 ? [] : [
+    button(tour < TOUR.length - 1 ? "Next" : "Got it", "tour next", () => lead(tour + 1), { className: "btn pri" }),
+    tour < TOUR.length - 1 ? button("Skip", "tour skip", () => lead(-1), { className: "btn" }) : null,
+  ]));
   if (!none) {
     $("reader").value = at;
     $("reader").setAttribute("aria-valuetext", wordsFor(at).join(". "));
@@ -413,6 +482,11 @@ function fly(now, at) {
     const width = $("ask").clientWidth;
     ravens.free = true;
     return ravens.aim(Math.min(112, width * 0.24), width - Math.min(150, width * 0.24), width);
+  }
+  if (tour > 0) {
+    const width = TOUR[tour].at().clientWidth;
+    ravens.free = true;
+    return ravens.aim(76, width - 70, width);
   }
   const { place, marks } = S;
   const inPromises = (i) => i >= marks.groups[PROMISES].from && marks.groups[PROMISES].n > 0;
@@ -487,9 +561,9 @@ function drawEvidence(now) {
   const { sel } = S;
   const [key, make] = now === "running" ? [JSON.stringify([now, stages()]), paneRunning]
     : now !== "done" ? [JSON.stringify([now, S.failed, stages()]), () => paneStopped(now)]
-    : sel?.kind === "done" ? [JSON.stringify(["done", [...S.choices], S.decided, S.send?.state === "error", S.send?.text, S.copied]), paneDone]
+    : sel?.kind === "done" ? [JSON.stringify(["done", [...S.choices], S.decided, S.send?.state === "error", S.send?.text, S.send?.state === "tried", S.copied, S.raw]), paneDone]
     : sel?.kind === "nothing" ? ["nothing", paneNothing]
-    : [JSON.stringify([sel, S.tab, S.example, S.writing, S.copied, [...S.whole], sel?.kind === "mark" ? S.cur : 0, S.writing ? [...S.choices] : 0]), sel?.kind === "mark" ? paneMark : paneItem];
+    : [JSON.stringify([sel, S.tab, S.example, S.writing, S.preview, S.copied, [...S.whole], sel?.kind === "mark" ? S.cur : 0, S.writing ? [...S.choices] : 0]), sel?.kind === "mark" ? paneMark : paneItem];
   drawTabs(now === "done" && ["finding", "promise", "mark"].includes(sel?.kind) ? tabsOf(sel) : []);
   fill($("evidence"), `${S.start?.id} ${key}`, make);
   const shown = JSON.stringify([S.start?.id, now, sel, S.tab]);
@@ -594,15 +668,19 @@ function sides(before, after, script, tone) {
     }));
   return el("div", { className: "sides" }, side("Before", baseSha, old, now, ""), side("After", headSha, now, old, tone));
 }
-const calls = (lines) => el("code", { className: "call well" }, lines.map((line) => el("div", { textContent: line })));
+/** Code in the colours of its pieces. */
+const inked = (code) => piecesOf(code).map(({ kind, text }) => (kind ? el("span", { className: `c-${kind}`, textContent: text }) : text));
+const calls = (lines, name) => el("div", { className: "call well" }, el("span", { textContent: name }), el("code", {}, lines.map((line) => el("div", {}, inked(line)))));
 const copyButton = (label, text) => button(S.copied === "yes" ? [icon("i-check"), "Copied"] : S.copied === "no" ? "Copying is blocked here" : label, "copy", () => copy(text()), { className: "btn" });
-const scriptTab = (words, script) => [el("div", { className: "between" }, el("span", { className: "muted", textContent: words }), copyButton("Copy script", () => script)), el("pre", { tabIndex: 0, textContent: script.trim() })];
+const scriptTab = (words, script) => [el("div", { className: "between" }, el("span", { className: "muted", textContent: words }), copyButton("Copy script", () => script)), el("pre", { tabIndex: 0 }, inked(script.trim()))];
 
 function diffTab() {
-  const lines = S.diff.split("\n").filter((line) => !/^(diff --git|index |--- |new file|deleted file|similarity|old mode|new mode)/.test(line));
+  const row = ({ kind, old, now, text }) => (kind === "file" ? el("div", { className: "file", textContent: text })
+    : kind === "part" ? el("div", { className: "part-of" }, /^\s*(async def|def|class)\b/.test(text) ? `in ${text.trim()}` : "")
+    : el("div", { className: `code-line ${kind}` }, el("i", { textContent: old ?? "" }), el("i", { textContent: now ?? "" }), el("i", { textContent: { put: "+", cut: "−" }[kind] ?? "", "aria-label": { put: "added", cut: "removed" }[kind] }), el("code", {}, inked(text || " "))));
   return [
     small("Everything the pull request changes in the code. The check doesn’t record which of these lines is behind a finding."),
-    el("div", { className: "diff", tabIndex: 0 }, lines.map((line) => el("div", { className: line.startsWith("+++") ? "file" : /^[+]/.test(line) ? "put" : "", textContent: line.replace(/^\+\+\+ (b\/)?/, "").replace(/^@@ (.*?) @@.*/, "$1") || " " }))),
+    el("div", { className: "diff", tabIndex: 0 }, el("div", {}, linesOfDiff(S.diff).map(row))),
   ];
 }
 
@@ -617,10 +695,10 @@ function paneItem() {
   const marked = marksOfSelection().length;
   return [
     ...top,
-    evidence ? el("div", { className: "between" }, calls(evidence.checked ? callsOf(evidence.script) : [`x = ${evidence.x}`])) : null,
+    evidence ? el("div", { className: "between" }, calls(evidence.checked ? callsOf(evidence.script) : [`x = ${evidence.x}`], evidence.checked ? "Code" : "Input")) : null,
     evidence ? sides(evidence.old, evidence.new, evidence.script, finding || twin ? "red" : "gold") : null,
     evidence ? small(proofWords(finding, evidence)) : null,
-    evidence?.also.length > 0 ? small(`Also for ${sentence(evidence.also.slice(0, 3).map((x) => oneLine(cut(x, 90))))}.`) : null,
+    evidence?.also.length > 0 ? small(`Also for ${sentence(evidence.also.slice(0, 3).map((x) => `\`${oneLine(cut(x, 90)).replaceAll("`", "’")}\``))}.`) : null,
     evidence && !twin && marked === 0 ? small("Which marks belong to it isn’t recorded, so none light up.") : null,
     ...(S.writing ? draft() : []),
   ];
@@ -649,12 +727,24 @@ function paneMark() {
   const step = (by, label, sign) => button(icon(sign), label, () => { S.example = (S.example + by + examples.length) % examples.length; refresh("view"); }, { className: "btn small", "aria-label": label });
   return [
     ...top,
-    example ? el("div", { className: "between" }, calls([`x = ${example.x}`]), examples.length > 1 ? el("div", { className: "pager" }, step(-1, "Previous example", "i-left"), el("span", { textContent: `${(S.example % examples.length) + 1} of ${examples.length}` }), step(1, "Next example", "i-right")) : null) : null,
+    example ? el("div", { className: "between" }, calls([`x = ${example.x}`], "Input"), examples.length > 1 ? el("div", { className: "pager" }, step(-1, "Previous example", "i-left"), el("span", { textContent: `${(S.example % examples.length) + 1} of ${examples.length}` }), step(1, "Next example", "i-right")) : null) : null,
     example ? sides(example.old, example.new, trial.code, "") : null,
     small(example ? `An example from the same trial, ${oneLine(subjectOf(trial.name))}. ${count(example.count, "input")} came out like it.` : `Its trial: ${oneLine(subjectOf(trial.name))}. ${different ? "No example of this kind was saved." : "What went in and what came out is only saved for inputs that differ."}`),
   ];
 }
 
+/** Markdown as a person sees it on GitHub. */
+function rendered(text) {
+  const spans = (parts) => parts.map(({ text: words, code, bold, em, link }) => {
+    const node = code ? el("code", { textContent: words }) : link ? el("a", { href: link, textContent: words }) : em ? el("em", { textContent: words }) : words;
+    return bold ? el("strong", {}, node) : node;
+  });
+  return el("div", { className: "paper", tabIndex: 0 }, blocksOf(text).map((block) => {
+    if (block.type === "code") return el("pre", {}, block.language === "python" ? inked(block.text) : block.text);
+    if (block.type === "list") return el("ul", {}, block.items.map(({ deep, parts }) => el("li", { style: deep ? `margin-left:${deep * 20}px` : "" }, spans(parts))));
+    return el({ heading: `h${Math.min(6, (block.level ?? 1) + 3)}`, small: "small" }[block.type] ?? "p", {}, spans(block.parts));
+  }));
+}
 const wholeComment = () => commentOf(S.report, decisions("comment"), S.drafts);
 function draft() {
   const { id } = S.sel;
@@ -662,9 +752,9 @@ function draft() {
   const own = sectionOf(surprises().find((one) => one.id === id));
   const text = el("textarea", { className: "draft", id: "draft", rows: 14, spellcheck: false, maxLength: 12_000, value: S.drafts.get(id) ?? own, oninput: ({ target }) => { S.drafts[target.value.trim() && target.value !== own ? "set" : "delete"](id, target.value); } });
   return [
-    el("label", { className: "note", id: "draft-name", for: "draft", textContent: number ? `Comment on pull request ${number}` : "Comment" }),
-    text,
-    small(number ? `It posts from your GitHub account after your last decision, together with the verdict and the promises. You get ${SECONDS} seconds to undo.` : `There is no pull request to post it on, so it’s saved on this computer after your last decision. You get ${SECONDS} seconds to undo.`),
+    el("div", { className: "between draft-head" }, el("label", { id: "draft-name", for: "draft", textContent: number ? `Your comment on pull request ${number}` : "Your comment" }), button(S.preview ? "Go on writing" : "Preview", "preview", () => { S.preview = !S.preview; refresh("view"); if (!S.preview) requestAnimationFrame(() => requestAnimationFrame(() => $("draft")?.focus())); }, { className: "link" })),
+    S.preview ? rendered(S.drafts.get(id) ?? own) : text,
+    small(replaying ? "In a real check it posts from your GitHub account after your last decision, together with the verdict and the promises. This is a recording, so nothing is sent." : number ? `It posts from your GitHub account after your last decision, together with the verdict and the promises. You get ${SECONDS} seconds to undo.` : `There is no pull request to post it on, so it’s saved on this computer after your last decision. You get ${SECONDS} seconds to undo.`),
   ];
 }
 
@@ -686,8 +776,8 @@ function paneDone() {
     decided?.link ? el("p", { className: "why" }, "The comment is posted: ", el("a", { href: decided.link, textContent: decided.link })) : null,
     decided?.remembered > 0 ? why(`${count(decided.remembered, "decision")} remembered for this project.`) : null,
     el("div", { className: "lines" }, list.map(line)),
-    paste ? el("p", { className: "note", textContent: decided ? "The comment, saved and not posted:" : failed ? "The comment, to paste it yourself:" : "The whole comment:" }) : null,
-    paste ? el("div", { className: "draft", tabIndex: 0, textContent: paste.trim() }) : null,
+    paste ? el("div", { className: "between draft-head" }, el("span", { textContent: decided ? "The comment, saved and not posted" : failed ? "The comment, to paste it yourself" : "The whole comment" }), button(S.raw ? "Show it as on GitHub" : "Show the Markdown", "raw", () => { S.raw = !S.raw; refresh("view"); }, { className: "link" })) : null,
+    paste ? (S.raw ? el("div", { className: "draft", tabIndex: 0, textContent: paste.trim() }) : rendered(paste)) : null,
     el("div", { className: "after" }, paste ? copyButton("Copy comment", () => paste.trim()) : copyButton("Copy summary", () => `${S.start.title}\n${S.report.headline}\n${list.map(({ id, title }) => `- ${title}: ${statusOf(id)}`).join("\n")}`)),
   ];
 }
@@ -713,23 +803,26 @@ function drawDetails(now) {
   ]);
 }
 
+/** "42 s", or "1 min 12 s". */
+const spanOf = (ms) => { const all = Math.max(0, Math.round(ms / 1000)); return all < 60 ? `${all} s` : `${Math.floor(all / 60)} min ${all % 60} s`; };
 function drawDock(now) {
   if (now === "home") return;
   const action = (name, key, go, first) => button(key ? [name, el("kbd", { textContent: key })] : name, `do ${name}`, go, { className: `btn${first ? " pri" : ""}` });
   const saved = `${count(finished().length, "finished step")} ${finished().length === 1 ? "is" : "are"} safe on disk.`;
   const last = S.workers.at(-1)?.pid;
   const { send } = S;
-  const waiting = now === "done" && !replaying && !S.writing && send?.state === "waiting";
+  const waiting = now === "done" && !S.writing && send?.state === "waiting";
   let words = S.message;
   let more = "";
   let undo = false;
   let actions = [];
-  if (replaying) {
-    words = now === "done" ? "This is a recording of a real check." : "A recording of a real check. Long waits are cut short.";
-    actions = now === "done" ? [action("Play it again", "R", again, true)] : [];
+  if (replaying && now !== "done") {
+    words = S.marks.n > 0 ? `${count(S.marks.n, "input")} so far.` : "The ravens are out.";
+    more = " Long waits are cut short.";
+    actions = [action("Skip to the result", "", () => { S.quick = true; })];
   } else if (now === "running") {
     words ||= S.marks.n > 0 ? `${count(S.marks.n, "input")} so far.` : "The ravens are out.";
-    more = S.pid ? ` Process ${S.pid} is working.` : "";
+    more = S.pid ? ` Working for ${spanOf(Date.now() - S.began)}, process ${S.pid}.` : "";
     actions = [action("Stop", "", stop)];
   } else if (now === "stopped") {
     words ||= `${last ? `Process ${last}` : "The process"} is gone. ${saved}`;
@@ -748,6 +841,10 @@ function drawDock(now) {
       words += send.hold ? ` ${SECONDS} seconds after you’re done typing.` : " in a few seconds.";
       actions = [action("Undo", "U", takeBack, true)];
     } else if (send?.state === "sending") words = "Sending it.";
+    else if (send?.state === "tried") {
+      words = "In a real check it would be out now. This is a recording, so nothing was sent.";
+      actions = [action("Decide again", "", () => { Object.assign(S, { choices: new Map(), order: [], drafts: new Map(), reasons: new Map(), send: undefined, sel: undefined }); refresh("data"); }, true)];
+    }
     else if (send?.state === "error" && !S.decided) {
       words ||= send.text;
       undo = true;
@@ -764,12 +861,12 @@ function drawDock(now) {
       if (rest.length > 0 && !isOver()) {
         const next = surprises().indexOf(rest[0]) + 1;
         actions.push(action(`Go to finding ${next}`, "", () => open({ kind: "finding", id: rest[0].id }), true));
-      } else actions.push(action("Check another pull request", "/", typeLink, true));
+      } else if (served) actions.push(action("Check another pull request", "/", typeLink, true));
     }
     if (!words) {
       const all = surprises().length;
       words = S.decided ? (S.decided.link ? "The comment is posted." : "Your decisions are saved.") : all === 0 ? "Nothing to decide." : `${S.choices.size} of ${all} decided.`;
-      if (all > 0 && !S.decided) more = " Nothing is posted without you.";
+      if (all > 0 && !S.decided) more = replaying ? " It’s a recording, so nothing is posted." : " Nothing is posted without you.";
     } else if (S.order.length > 0 && !isOver() && !S.writing && !waiting) undo = true;
   }
   $("say").setAttribute("aria-live", now === "running" ? "off" : "polite");
@@ -780,6 +877,32 @@ function drawDock(now) {
   ]);
   if (waiting) requestAnimationFrame(() => requestAnimationFrame(() => { const left = $("left"); if (left) left.style.strokeDashoffset = send.hold ? 0 : 63 * (1 - (send.left - 1) / SECONDS); }));
   fill($("actions"), JSON.stringify([actions.map((one) => [one.className, one.textContent]), S.sel?.id, now]), () => actions);
+}
+
+// ---------- a way around, for the first result ----------
+const TOUR = [
+  { at: () => strip, say: ["Each mark is one input.", "Both versions ran with it. Tall marks came out different: red ones nobody mentioned, gold ones were promised."] },
+  { at: () => document.querySelector(".evidence"), say: ["This is the proof.", "The same code on both versions, and what came out of each. You can copy the script and run it yourself."] },
+  { at: () => $("dock"), say: ["You decide.", "Nothing is posted without you, and after your last decision you still have five seconds to undo it."] },
+];
+let tour = -1;
+let toured = false;
+function hasSeenTour() {
+  try { return toured || Boolean(localStorage.getItem("two-ravens-tour")); } catch { return toured; }
+}
+/** The ravens fly to a part of the page and say what it is. After the last one, or with -1, they go home. */
+function lead(step) {
+  tour = step >= TOUR.length ? -1 : step;
+  toured = true;
+  try { localStorage.setItem("two-ravens-tour", "seen"); } catch {}
+  if (tour === 0 && S.sel?.kind !== "finding" && surprises().length > 0) open({ kind: "finding", id: surprises()[0].id });
+  if (tour >= 0 && tour !== 2) {
+    const { top } = TOUR[tour].at().getBoundingClientRect();
+    if (top < (innerWidth < 960 ? 290 : 170) || top > innerHeight - 260) scrollTo({ top: Math.max(0, scrollY + top - (innerWidth < 960 ? 300 : 230)), behavior: lessMotion.matches ? "auto" : "smooth" });
+  }
+  S.hover = -1;
+  refresh("here");
+  requestAnimationFrame(() => requestAnimationFrame(() => (tour >= 0 ? $("ways").firstChild : $("page"))?.focus({ preventScroll: true })));
 }
 
 // ---------- looking around ----------
@@ -863,7 +986,7 @@ document.addEventListener("pointerdown", (event) => { if (!event.target.closest(
 // ---------- deciding ----------
 function write() {
   if (S.sel?.kind !== "finding" || S.choices.has(S.sel.id) || isOver()) return;
-  Object.assign(S, { writing: true, tab: "result" });
+  Object.assign(S, { writing: true, preview: false, tab: "result" });
   refresh("view");
   requestAnimationFrame(() => requestAnimationFrame(() => {
     $("draft")?.focus({ preventScroll: true });
@@ -876,7 +999,7 @@ function backUp() {
   if (strip.getBoundingClientRect().top < 160) scrollTo({ top: 0, behavior: lessMotion.matches ? "auto" : "smooth" });
 }
 function decide(how) {
-  if (S.sel?.kind !== "finding" || S.choices.has(S.sel.id) || isOver() || replaying) return;
+  if (S.sel?.kind !== "finding" || S.choices.has(S.sel.id) || isOver()) return;
   const { id } = S.sel;
   S.choices.set(id, how);
   S.order.push(id);
@@ -919,6 +1042,11 @@ function hold(on) {
   refresh("view");
 }
 async function deliver() {
+  if (replaying) {
+    S.send = { state: "tried" };
+    if (decisions("comment").length > 0) ravens.carry();
+    return refresh("view");
+  }
   const comment = decisions("comment");
   const edited = comment.some((id) => S.drafts.has(id));
   const answer = { ...(edited ? { text: wholeComment() } : {}), comment, intended: decisions("intended").map((id) => ({ id, reason: (S.reasons.get(id) ?? "").trim() })), post: comment.length > 0 && Boolean(S.start.pull) };
@@ -943,7 +1071,7 @@ function reopen(id) {
   refresh("marks");
 }
 function takeBack() {
-  if (isOver() || replaying) return;
+  if (isOver()) return;
   const id = S.sel?.kind === "finding" && S.choices.has(S.sel.id) ? S.sel.id : S.order.at(-1) ?? [...S.choices.keys()].at(-1);
   if (id !== undefined) reopen(id);
 }
@@ -958,7 +1086,8 @@ async function ask(path, body) {
 const tell = (error) => { S.message = curly(error.message); refresh("view"); };
 
 async function check(link) {
-  if (S.starting || replaying) return;
+  if (S.starting) return;
+  if (!served) return go("?replay=example");
   if (phase() === "running") return tell(new Error("This check is still running. Stop it first, or wait for it."));
   if (!link) {
     S.message = "Paste a link to a pull request first.";
@@ -968,7 +1097,9 @@ async function check(link) {
   Object.assign(S, { starting: true, message: "Downloading both versions." });
   refresh("view");
   try {
-    show((await ask("api/reviews", { link })).id, true);
+    const { id } = await ask("api/reviews", { link: linkOf(link)?.link ?? link });
+    fresh = id;
+    go(`?review=${encodeURIComponent(id)}`);
   } catch (error) {
     S.starting = false;
     tell(error);
@@ -993,19 +1124,56 @@ function expect() {
   refresh("data");
 }
 function again() {
-  if (replaying) return replay(replaying);
+  if (replaying) return play(replaying, true);
   const now = phase();
   if (now === "stopped" || now === "failed") resume();
   else if (now === "done" && S.start.pull) check(S.start.pull);
 }
 
+// ---------- addresses: every check and every finding has one, and Back leads back ----------
+let fresh; // a check that was started just now
+function go(to) {
+  history.pushState(null, "", to);
+  route();
+  scrollTo(0, 0);
+}
+function route() {
+  const at = new URLSearchParams(location.search);
+  wanted = ["finding", "promise"].map((kind) => ({ kind, id: Number(at.get(kind)) })).find(({ id }) => id > 0);
+  if (at.get("replay")) play(at.get("replay"), at.has("play"));
+  else if (at.get("review")) show(at.get("review"), at.get("review") === fresh);
+  else home();
+  fresh = undefined;
+}
+addEventListener("popstate", route);
+/** What is open goes into the address, so that it can be sent to somebody. */
+function keepAddress() {
+  if (location.search.includes("play")) return;
+  const at = new URLSearchParams(replaying ? { replay: replaying } : { review: S.start.id });
+  if (["finding", "promise"].includes(S.sel?.kind)) at.set(S.sel.kind, S.sel.id);
+  if (location.search !== `?${at}`) history.replaceState(null, "", `?${at}`);
+}
 let source;
-function show(id, isNew = false) {
+/** Nothing of the last check goes on. */
+function leave() {
   source?.close();
   clearInterval(clock);
+  tour = -1;
+  replaying = undefined;
+}
+function home() {
+  leave();
+  S = blank();
+  $("link").value = "";
+  listEarlier();
+  refresh("data");
+  // On a phone the keyboard would cover half of the page.
+  if (matchMedia("(hover:hover)").matches) requestAnimationFrame(() => requestAnimationFrame(typeLink));
+}
+function show(id, isNew = false) {
+  leave();
   S = Object.assign(blank(), { opening: true });
   if (isNew) S.expecting = Date.now() + 8000;
-  history.replaceState(null, "", `?review=${encodeURIComponent(id)}`);
   source = new EventSource(`api/reviews/${encodeURIComponent(id)}/events`);
   source.addEventListener("start", (message) => {
     const start = JSON.parse(message.data);
@@ -1042,33 +1210,44 @@ function show(id, isNew = false) {
   refresh("data");
 }
 
-/** Plays a recording in its real order and pace, but cuts long waits short. */
-async function replay(name) {
+/** Shows a recording: its end at once, or with `live` everything in its real order and pace, with long waits cut short. */
+async function play(name, live) {
+  leave();
   replaying = name;
-  $("page").classList.add("replays");
-  S.opening = true;
-  const { start, events } = await (await fetch(`replays/${encodeURIComponent(name)}.json`)).json();
-  S = Object.assign(blank(), { start });
+  S = Object.assign(blank(), { opening: true });
   const mine = S;
-  refresh("data");
-  for (const [i, event] of events.entries()) {
-    const gap = i === 0 ? 0 : Math.min(1200, event.t - events[i - 1].t);
-    if (gap > 15) await new Promise((resolve) => setTimeout(resolve, gap));
-    if (event.type === "worker" && event.resumed && i > 0) {
+  const tape = await fetch(`replays/${encodeURIComponent(name)}.json`).then((response) => (response.ok ? response.json() : undefined)).catch(() => undefined);
+  if (S !== mine) return;
+  if (!tape) {
+    history.replaceState(null, "", "./");
+    home();
+    return tell(new Error("There is no such recording."));
+  }
+  Object.assign(S, { start: { ...tape.start, id: `recording of ${name}` }, opening: false, caughtUp: true, quick: !live });
+  $("link").value = tape.start.pull ?? "";
+  if (live) revealed = undefined;
+  const wait = async (ms) => { for (let left = ms; left > 0 && !mine.quick; left -= 100) await new Promise((resolve) => setTimeout(resolve, Math.min(100, left))); };
+  for (const [i, event] of tape.events.entries()) {
+    if (i > 0) await wait(Math.min(1200, event.t - tape.events[i - 1].t));
+    if (event.type === "worker" && event.resumed && i > 0 && !mine.quick) {
       // The moment the process was killed left no event of its own.
       S.pid = undefined;
       refresh("data");
-      await new Promise((resolve) => setTimeout(resolve, 2800));
+      await wait(2800);
     }
     if (S !== mine) return;
-    if (event.type === "worker") Object.assign(S, { pid: event.pid, caughtUp: true });
+    if (event.type === "worker") S.pid = event.pid;
     happen(event);
-    refresh("data");
+    if (!mine.quick) refresh("data");
   }
+  refresh("data");
 }
 
 async function listEarlier() {
-  earlier = await fetch("api/reviews").then((response) => response.json()).catch(() => []);
+  const list = await fetch("api/reviews").then((response) => (response.ok ? response.json() : undefined)).catch(() => undefined);
+  // A page without a server, for example on GitHub Pages, can only show recordings.
+  served = list !== undefined || earlier.length > 0;
+  earlier = list ?? earlier;
   refresh("view");
 }
 
@@ -1077,13 +1256,35 @@ const typeLink = () => { $("link").focus(); $("link").select(); };
 function flipTheme() {
   const theme = document.documentElement.className === "dark" ? "light" : "dark";
   const flip = () => { document.documentElement.className = theme; };
-  if (document.startViewTransition && !lessMotion.matches) document.startViewTransition(flip);
-  else flip();
+  if (document.startViewTransition && !lessMotion.matches) {
+    // The other light spreads from the button.
+    const { left, top, width, height } = $("theme").getBoundingClientRect();
+    const [x, y] = [left + width / 2, top + height / 2];
+    const far = Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y));
+    document.startViewTransition(flip).ready.then(() => document.documentElement.animate({ clipPath: [`circle(0 at ${x}px ${y}px)`, `circle(${far}px at ${x}px ${y}px)`] }, { duration: 520, easing: "cubic-bezier(.4,0,.2,1)", pseudoElement: "::view-transition-new(root)" })).catch(() => {});
+  } else flip();
   try { localStorage.setItem("two-ravens-theme", theme); } catch {}
   requestAnimationFrame(() => refresh("view"));
 }
 $("help").append(...KEYS.map(([text, ...keys]) => el("div", {}, text, el("span", {}, keys.map((key) => el("kbd", { textContent: key }))))));
+$("help").append(button("Show me around", "around", () => { $("help").hidePopover(); lead(0); }, { className: "btn", id: "around" }));
+$("help").addEventListener("beforetoggle", () => { $("around").hidden = !S.report || surprises().length === 0; });
 $("theme").onclick = flipTheme;
+document.querySelector(".brand").addEventListener("click", (event) => { if (event.button === 0 && !event.ctrlKey && !event.metaKey && !event.shiftKey) { event.preventDefault(); go("./"); } });
+$("example").onclick = () => go("?replay=example");
+$("link").addEventListener("input", () => { S.message = ""; refresh("view"); });
+/** A link can be pasted anywhere on the page. */
+document.addEventListener("paste", (event) => {
+  if (event.target.closest?.("input,textarea")) return;
+  const found = linkOf(event.clipboardData?.getData("text") ?? "");
+  if (!found || !served) return;
+  event.preventDefault();
+  $("link").value = found.link;
+  S.message = "";
+  refresh("view");
+  $("check").focus();
+});
+setInterval(() => { if (phase() === "running" && !replaying) refresh("view"); }, 1000);
 $("ask").addEventListener("submit", (event) => { event.preventDefault(); check($("link").value.trim()); });
 $("earlier").addEventListener("keydown", (event) => {
   const rows = [...$("earlier-list").children];
@@ -1102,37 +1303,38 @@ async function copy(text) {
 
 document.addEventListener("keydown", (event) => {
   const { tagName, type } = event.target;
-  const go = (work) => { event.preventDefault(); work(); };
-  if (S.writing && event.key === "Enter" && (event.metaKey || event.ctrlKey)) return go(() => decide("comment"));
+  const act = (work) => { event.preventDefault(); work(); };
+  if (S.writing && event.key === "Enter" && (event.metaKey || event.ctrlKey)) return act(() => decide("comment"));
   if (event.metaKey || event.ctrlKey || event.altKey) return;
   const slider = tagName === "INPUT" && type === "range";
   if ((tagName === "INPUT" && !slider) || tagName === "TEXTAREA") {
-    if (event.key === "Escape") go(() => { event.target.blur(); if (S.writing) { S.writing = false; refresh("view"); } });
+    if (event.key === "Escape") act(() => { event.target.blur(); if (S.writing) { S.writing = false; refresh("view"); } });
     return;
   }
   if (slider && event.key.startsWith("Arrow")) return;
   const key = event.key.toLowerCase();
-  if (key === "?") return go(() => $("help").togglePopover());
-  if (key === "escape") return S.writing ? go(() => { S.writing = false; refresh("view"); }) : undefined;
-  if (key === "t") return go(flipTheme);
-  if (key === "/") return go(typeLink);
-  if (key === "r") return go(again);
+  if (key === "?") return act(() => $("help").togglePopover());
+  if (key === "escape" && tour >= 0) return act(() => lead(-1));
+  if (key === "escape") return S.writing ? act(() => { S.writing = false; refresh("view"); }) : undefined;
+  if (key === "t") return act(flipTheme);
+  if (key === "/") return act(typeLink);
+  if (key === "r") return act(again);
   if (phase() !== "done") {
-    if (key === "arrowright") return go(() => turn(1));
-    if (key === "arrowleft") return go(() => turn(-1));
+    if (key === "arrowright") return act(() => turn(1));
+    if (key === "arrowleft") return act(() => turn(-1));
     return;
   }
   // The arrows also scroll what has the focus, such as a long script.
   const scrolls = event.target.closest?.("pre,.diff,.draft");
-  if (key === "j" || (key === "arrowdown" && !scrolls)) return go(() => walk(1));
-  if (key === "k" || (key === "arrowup" && !scrolls)) return go(() => walk(-1));
-  if (key === "arrowright" && !scrolls) return go(() => turn(1));
-  if (key === "arrowleft" && !scrolls) return go(() => turn(-1));
-  if (/^[1-9]$/.test(key)) return items()[key - 1] ? go(() => open(items()[key - 1])) : undefined;
-  if (key === "u") return go(takeBack);
-  if (key === "c") return go(write);
-  if (key === "i") return go(() => decide("intended"));
-  if (key === "s") return go(() => decide("skip"));
+  if (key === "j" || (key === "arrowdown" && !scrolls)) return act(() => walk(1));
+  if (key === "k" || (key === "arrowup" && !scrolls)) return act(() => walk(-1));
+  if (key === "arrowright" && !scrolls) return act(() => turn(1));
+  if (key === "arrowleft" && !scrolls) return act(() => turn(-1));
+  if (/^[1-9]$/.test(key)) return items()[key - 1] ? act(() => open(items()[key - 1])) : undefined;
+  if (key === "u") return act(takeBack);
+  if (key === "c") return act(write);
+  if (key === "i") return act(() => decide("intended"));
+  if (key === "s") return act(() => decide("skip"));
 });
 
 // ---------- the first look ----------
@@ -1140,11 +1342,6 @@ drawRidges($("ridges"));
 $("sign").innerHTML = FRAMES.level.map((path, i) => `<path d="${path}" style="fill:var(--${COLOURS[i] ?? "red"})"/>`).join("");
 for (const one of [document.querySelector(".brand"), document.querySelector(".tools"), $("ask"), $("dock"), $("caption"), $("earlier"), $("help")]) glass(one);
 
-const wanted = new URLSearchParams(location.search);
-if (wanted.get("replay")) replay(wanted.get("replay"));
-else {
-  if (wanted.get("review")) show(wanted.get("review"));
-  else typeLink();
-  listEarlier();
-}
+listEarlier();
+route();
 refresh("data");

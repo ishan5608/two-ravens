@@ -165,10 +165,13 @@ export function createRavens({ perch, caption }) {
       one.body.setAttribute("transform", `translate(0 ${one.sink})`);
       one.letter.style.display = one.name === "huginn" && one.high !== undefined && one.f[0] === "f" ? "" : "none";
     }
-    const [huginn] = birds;
+    const [huginn, muninn] = birds;
     const left = huginn.tx > width * 0.55;
+    // With more to say, the words still leave room for Muninn.
+    const guide = caption.classList.contains("guide");
+    const end = guide && muninn.tx > huginn.tx ? muninn.tx - 50 : width - 50;
     caption.style.transform = `translateX(${Math.round(left ? huginn.tx - 58 : huginn.tx + 58)}px)${left ? " translateX(-100%)" : ""}`;
-    caption.style.maxWidth = `${Math.min(470, Math.max(200, (left ? huginn.tx : width - huginn.tx - 50) - 58))}px`;
+    caption.style.maxWidth = `${Math.min(guide ? 720 : 470, Math.max(200, (left ? huginn.tx : end - huginn.tx) - 58))}px`;
     caption.style.textAlign = left ? "right" : "left";
     caption.style.opacity = huginn.high || Math.abs(huginn.below) > 20 || Math.abs(huginn.tx - huginn.x) > 90 ? 0 : 1;
   }

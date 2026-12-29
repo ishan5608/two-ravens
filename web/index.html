@@ -54,18 +54,19 @@
         </form>
       </div>
       <p id="hint" aria-live="polite"></p>
+      <p id="try">No link at hand? <button type="button" class="link" id="example">Look at a finished check</button></p>
       <section class="card recent" id="recent" aria-labelledby="h-recent"><h2 id="h-recent">Earlier checks</h2><div id="recent-list"></div></section>
     </section>
 
     <section class="report">
       <div class="head">
-        <p><span id="title"></span> <span id="where"></span></p>
+        <p><span id="title"></span> <span id="where"></span> <span id="tape"></span></p>
         <h1 id="verdict"></h1>
       </div>
 
       <section class="card band" aria-label="Every input that was tried">
         <div class="strip" id="strip">
-          <div class="perch" id="perch"><div class="glass" id="caption"><div></div><div></div></div></div>
+          <div class="perch" id="perch"><div class="glass" id="caption"><div class="words"><div></div><div></div></div><div id="ways"></div></div></div>
           <svg id="marks" width="100%" height="0" aria-hidden="true">
             <path id="same"/><path id="unsorted"/><path id="gold"/><path id="decided-marks"/><path id="others"/><path id="lit"/><path id="gaze"/><rect id="here" rx="3.5"/>
           </svg>
@@ -80,11 +81,11 @@
       <div class="desk">
         <div class="lists">
           <section class="card" aria-labelledby="h-huginn">
-            <h2 id="h-huginn">What it doesn’t mention <span>Huginn</span></h2>
+            <h2 id="h-huginn">What it doesn’t mention <span>found by Huginn</span></h2>
             <div id="findings"></div>
           </section>
           <section class="card" aria-labelledby="h-muninn">
-            <h2 id="h-muninn">What it promises <span>Muninn</span></h2>
+            <h2 id="h-muninn">What it promises <span>checked by Muninn</span></h2>
             <div id="promises"></div>
           </section>
         </div>

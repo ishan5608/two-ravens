@@ -57,13 +57,18 @@ It's one [Omega](https://github.com/future-agi) workflow. Agents propose, code d
 
 ## The screen
 
+The start page has a finished check to look at, so you can see a result before you run one. It's a recording of a real check:
+watch it run, skip to the end, and try the decisions. Nothing is sent from a recording.
+
 Every mark is one input that ran on both versions: short and grey for the same result, tall for a different one. Red marks
 belong to a finding, gold ones to a promise. Tall grey ones differ too, but they are small, or don't clearly belong to one
 finding or promise, so the screen doesn't guess. Point at a mark and a lens enlarges it, while Huginn says what was tried
-there. A click opens it.
+there. A click opens it. The first time, the ravens show you around.
+
+Every finding has an address of its own, and Back leads back. A link to a pull request can be pasted anywhere on the page.
 
 Everything works by keyboard: `C` comment, `I` intended, `S` skip, `U` undo, `1` to `9` open a finding, `T` light or dark, `?`
-shows them all. You can edit your part of the comment before it's posted. Decisions are sent once, after the last one, and
+shows them all. You can edit your part of the comment and preview it before it's posted. Decisions are sent once, after the last one, and
 only after five seconds in which `U` takes them back.
 
 The controls float on glass and the evidence lies on plain cards, after Apple's Liquid Glass. Chrome and Edge also bend what

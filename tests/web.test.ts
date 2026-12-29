@@ -96,3 +96,42 @@ test("the page has every place that its script looks for", () => {
   const code = readFileSync(new URL("../web/app.js", import.meta.url), "utf8");
   for (const [, id] of code.matchAll(/\$\("([\w-]+)"\)/g)) assert.ok(page.includes(`id="${id}"`) || code.includes(`id: "${id}"`) || code.includes(`id="${id}"`), id);
 });
+
+const { linesOfDiff, piecesOf } = await load("code");
+const { blocksOf, partsOf: markdownParts } = await load("markdown");
+test("colours in code leave every letter where it is", () => {
+  const code = "from shapes import area  # it's here\n\nINPUTS = [(None, 1.5), 'it\\'s', \"\"\"two\nlines\"\"\", rb'x']\n\n@wraps\ndef run(x, *, _is=3):\n    return f\"{x!r}\" if not x else area(*x)\n'open";
+  const pieces: { kind: string; text: string }[] = piecesOf(code);
+  assert.equal(pieces.map(({ text }) => text).join(""), code);
+  const all = (kind: string) => pieces.filter((one) => one.kind === kind).map(({ text }) => text);
+  assert.deepEqual(all("text"), ["'it\\'s'", '"""two\nlines"""', "rb'x'", 'f"{x!r}"', "'open"]);
+  assert.deepEqual([all("note"), all("number"), all("name")], [["# it's here"], ["1", "1.5", "3"].slice(1), ["run"]]);
+  assert.deepEqual(all("word"), ["from", "import", "None", "def", "return", "if", "not", "else"]);
+});
+test("a diff knows where each line stands in both files", () => {
+  const diff = "diff --git a/a.py b/a.py\nindex 1..2 100644\n--- a/a.py\n+++ b/a.py\n@@ -3,3 +3,3 @@ def area(x):\n     a = 1\n--- a comment\n+++ b\n     return a\n\\ No newline at end of file\ndiff --git a/b.py b/b.py\ndeleted file mode 100644\n--- a/b.py\n+++ /dev/null\n@@ -1 +0,0 @@\n-x = 1\n";
+  assert.deepEqual(linesOfDiff(diff).map(({ kind, old, now, text }: { kind: string; old?: number; now?: number; text: string }) => [kind, old, now, text]), [
+    ["file", undefined, undefined, "a.py"], ["part", undefined, undefined, "def area(x):"], ["same", 3, 3, "    a = 1"], ["cut", 4, undefined, "-- a comment"], ["put", undefined, 4, "++ b"], ["same", 5, 5, "    return a"],
+    ["file", undefined, undefined, "b.py, removed"], ["part", undefined, undefined, ""], ["cut", 1, undefined, "x = 1"],
+  ]);
+});
+test("the preview shows the comment without its Markdown signs, and loses no words", () => {
+  const blocks: any[] = blocksOf(commentOf(report(), [1, 4]));
+  assert.deepEqual(blocks.slice(0, 4).map(({ type }) => type), ["heading", "paragraph", "heading", "list"]);
+  assert.deepEqual(blocks[1].parts, [{ text: "Changes one thing it doesn't mention.", bold: true }]);
+  assert.deepEqual(blocks[3].items.map(({ deep }: { deep: number }) => deep), [0, 1, 1, 1, 0, 0]);
+  const title = blocks.find(({ type, level }) => type === "heading" && level === 3);
+  assert.deepEqual(title.parts, [{ text: "area(None) | raises" }]);
+  const code = blocks.filter(({ type }) => type === "code");
+  assert.deepEqual([code[0].text, code[1].language, code[1].text], ["before: 0\nafter:  raised TypeError: no", "python", "from shapes import area\nprint(area(None, 1))"]);
+  assert.equal(blocks.at(-1).type, "small");
+  assert.deepEqual(markdownParts("a \\*b\\* `c_d` **e `f`** _g_ h_i_j [k](https://l.m)"), [{ text: "a *b* " }, { text: "c_d", code: true }, { text: " " }, { text: "e ", bold: true }, { text: "f", bold: true, code: true }, { text: " " }, { text: "g", em: true }, { text: " h_i_j " }, { text: "k", link: "https://l.m" }]);
+});
+test("the example on the start page is a whole check, and tells nothing about the computer it ran on", () => {
+  const text = readFileSync(new URL("../web/replays/example.json", import.meta.url), "utf8");
+  const { start, events } = JSON.parse(text);
+  assert.ok(start.pull && !("repo" in start));
+  assert.doesNotMatch(text, /\/home\/|\/Users\/|C:\\\\|AIza|gsk_|nvapi-|sk-or-/);
+  const report = events.find(({ type }: { type: string }) => type === "report").report;
+  assert.ok(report.surprises.length > 0 && events.some(({ type, resumed }: { type: string; resumed?: boolean }) => type === "worker" && resumed));
+});
