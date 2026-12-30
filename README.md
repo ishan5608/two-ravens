@@ -121,8 +121,20 @@ Downloaded packages stay in one Docker volume, so the second review of a project
 
 ## Results
 
-The rebuilt agent hasn't been scored on the blind test yet. Its first version, before the rebuild, was right on 12 of the 24
-development cases: 6 of 6 clean ones, 2 of 3 announced ones and 4 of 15 with a known regression.
+The blind test: the agent gets a real, merged change and its text, and nothing else. For a regression it's right only if it shows the
+very break that the project repaired later. These are the 24 development cases, on free models. We improved the agent with
+them, so they flatter it. Another set stays unseen until the agent is frozen, and is then scored once.
+
+| | First version | Rebuilt, Dec 30, 2026 |
+| --- | --- | --- |
+| Known regression found | 4 of 15 | 8 of 15 |
+| Clean change, nothing raised | 6 of 6 | 6 of 6 |
+| Announced change, nothing else raised | 2 of 3 | 1 of 3 |
+| **Right** | **12 of 24** | **15 of 24** |
+
+Two earlier scorings of the rebuilt agent on the same day gave 13 of 24, so expect a few cases of difference between runs.
+Of the 7 regressions it didn't get right, it never hit the break in 5, and in 2 it filed it under small or announced differences.
+One of the two announced changes that count as wrong here raised a real defect: a new option of the library failed on every use.
 
 ## Limits
 

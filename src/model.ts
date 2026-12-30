@@ -40,8 +40,10 @@ export const LOGBOOK = process.env.TWO_RAVENS_TRAFFIC ?? join(homedir(), ".cache
 export const EFFORT = { modelSettings: { reasoningEffort: process.env.TWO_RAVENS_EFFORT ?? "high" } };
 
 const SECOND_TRY_MS = 25_000;
-/** A strong model often thinks for two minutes. Asking another one sooner would only use both up. */
-const STRONG_TRY_MS = 150_000;
+/** A strong model often thinks for a minute or two, or never answers. The other one needs time of its own before the review goes on. */
+const STRONG_TRY_MS = 75_000;
+/** Other questions get a strong model only after this many rounds without an answer: its few requests are for the scout. */
+const SPARE_ROUNDS = 4;
 const pause = (ms: number, signal: AbortSignal) => new Promise<void>((resolve, reject) => {
   if (signal.aborted) return reject(signal.reason);
   const timer = setTimeout(() => { signal.removeEventListener("abort", stop); resolve(); }, ms);
@@ -78,15 +80,21 @@ export function createLadder(say: (line: string) => void = () => {}, traffic = n
       const writesTrials = /^(huginn-|muninn-promises$)/.test(request.agent?.id ?? "");
       const scouts = request.agent?.id === "huginn-scout";
       const without = new Set(traffic.lanes.filter(({ onlyTrials, strong }) => (onlyTrials && !writesTrials) || (scouts && !strong)).map(({ model }) => model));
+      const spared = scouts ? [] : traffic.lanes.filter(({ strong }) => strong).map(({ model }) => model);
+      const others = traffic.lanes.some(({ model, strong, largest }) => !strong && !without.has(model) && tokens <= largest);
       const outer = request.signal ?? new AbortController().signal;
       let last: unknown;
       const began = Date.now();
+      let patience = PATIENCE_MS;
       /** Asks one model. Undefined when it refused, or when it isn't worth waiting for one. */
       const attempt = async (signal: AbortSignal, avoid: ReadonlySet<string>, started: (model: string) => void): Promise<{ model: string; response: ModelResponse } | "later" | undefined> => {
         const place = traffic.book(tokens, avoid);
         if (!place) return undefined;
         const { model, id, at } = place;
-        if (at - Date.now() > PATIENCE_MS) return "later";
+        if (at - Date.now() > patience) {
+          traffic.cancel(model, id);
+          return "later";
+        }
         const name = model.replace(/^.*[:/]/, "");
         if (at > Date.now()) await pause(at - Date.now(), signal).catch((error: unknown) => { traffic.cancel(model, id); throw error; });
         started(model);
@@ -124,6 +132,8 @@ export function createLadder(say: (line: string) => void = () => {}, traffic = n
       };
       for (let round = 0; round < 40 && Date.now() - began < 2 * PATIENCE_MS; round++) {
         if (outer.aborted) throw outer.reason;
+        patience = others && round < SPARE_ROUNDS ? 60_000 : PATIENCE_MS;
+        const avoid = others && round < SPARE_ROUNDS ? new Set([...without, ...spared]) : without;
         const stop = new AbortController();
         const onAbort = () => stop.abort(outer.reason);
         outer.addEventListener("abort", onAbort, { once: true });
@@ -131,13 +141,14 @@ export function createLadder(say: (line: string) => void = () => {}, traffic = n
           // A free model sometimes lets a request lie for a minute. After a while another one is asked too, if one is free.
           let asked: ((model: string) => void) | undefined;
           const sent = new Promise<string>((resolve) => { asked = resolve; });
-          const one = attempt(stop.signal, without, asked!);
+          const one = attempt(stop.signal, avoid, asked!);
           const other = sent.then(async (model) => {
             await pause(scouts ? STRONG_TRY_MS : SECOND_TRY_MS, stop.signal);
-            return attempt(stop.signal, new Set([...without, model]), () => {});
+            return attempt(stop.signal, new Set([...avoid, model]), () => {});
           });
           other.catch(() => {});
           const result = await Promise.race([one, other.then((answer) => (answer && answer !== "later" ? answer : one), () => one)]);
+          if (result === "later" && avoid !== without) { round = SPARE_ROUNDS - 1; continue; }
           if (result === "later") break;
           if (result) {
             answered[result.model] = (answered[result.model] ?? 0) + 1;
