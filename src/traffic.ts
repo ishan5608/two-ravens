@@ -22,6 +22,8 @@ export interface Lane {
   largest: number;
   /** It may write trials, which are run anyway. It isn't asked to read or judge. */
   onlyTrials?: boolean;
+  /** Thinks long and well, and has few free requests. It's the one that looks for the likeliest breaks. */
+  strong?: boolean;
   /** Room for the answer, thinking included. Narrow models count it against their minute when a question arrives. */
   answer?: number;
   /** How long it may think, where that takes room from the answer. */

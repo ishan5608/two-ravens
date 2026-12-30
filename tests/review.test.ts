@@ -46,7 +46,7 @@ test("finds what the pull request doesn't mention, and waits for the maintainer"
   assert.equal(existsSync(join(folder.path, "report.md")), true);
 });
 
-// 18 steps are saved in all. Killed at the start, in the first round, during a flight, while judging, and at the very end.
+// 19 steps are saved in all. Killed at the start, in the first round, during a flight, while judging, and at the very end.
 test("killed at any moment, the review finishes with the same report and repeats nothing", { concurrency: 3 }, async (all) => {
   await Promise.all([0, 1, 2, 5, 9, 10, 12, 13, 15, 17].map((killAt) => all.test(`with ${killAt} steps saved`, async () => {
     const folder = create(`kill-${killAt}`);
@@ -59,7 +59,7 @@ test("killed at any moment, the review finishes with the same report and repeats
     assert.deepEqual(essence(reportOf(folder)), expected);
     // What was on disk isn't asked again.
     const again = readFileSync(log, "utf8").trim().split("\n").filter(Boolean);
-    const ROLES: Record<string, string> = { "huginn-values": "odd values", "huginn-removed": "removed lines", "huginn-sizes": "sizes and limits", "huginn-state": "state and copies", "huginn-mixes": "combinations", "huginn-texts": "text in pieces", "muninn-reads": "reads", "huginn-closer": "closer", "muninn-judge": "judge" };
+    const ROLES: Record<string, string> = { "huginn-values": "odd values", "huginn-removed": "removed lines", "huginn-sizes": "sizes and limits", "huginn-state": "state and copies", "huginn-mixes": "combinations", "huginn-texts": "text in pieces", "muninn-reads": "reads", "huginn-scout": "scout", "huginn-closer": "closer", "muninn-judge": "judge" };
     for (const step of before) if (ROLES[step]) assert.ok(!again.includes(ROLES[step]), `${step} was asked again`);
     // The first two steps, making it run and reading the code, need no agent.
     assert.ok(calls.length > 0 || killAt < 3);
@@ -73,13 +73,15 @@ test("when no model has a request left, the review pauses, and nobody's empty ha
   const some = { ...all, generate: async (request: Parameters<typeof all.generate>[0]) => { if (left-- > 0) return all.generate(request); throw new Error("Every model's daily limit is used up (PerDay). Go on after midnight Pacific time."); } };
   await assert.rejects(runReview(folder, { provider: some }), /PerDay/);
   const trialsOf = (step: string) => folder.saved<{ value: { trials: unknown[] } }>(step)!.value.trials.length;
-  const back = folder.finished.filter((step) => step.startsWith("huginn-"));
+  const back = folder.finished.filter((step) => step.startsWith("huginn-") && step !== "huginn-scout");
   assert.ok(back.length < 6 && back.every((step) => trialsOf(step) > 0), back.join());
   assert.equal(folder.saved("flight"), undefined);
   // An earlier version did save them. They are asked again too, before anything runs.
   folder.save(back[0] ?? "huginn-values", { value: { trials: [] } });
   assert.equal(await runReview(folder, { provider: all }), "waiting");
   assert.deepEqual(essence(reportOf(folder)), expected);
+  // The search for the likeliest breaks never stops a review, but it gets its second chance as well.
+  assert.ok(trialsOf("huginn-scout") > 0);
 });
 
 test("only what the maintainer picked goes into the comment, and only a yes posts it", async () => {

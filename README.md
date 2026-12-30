@@ -12,13 +12,14 @@ Give it a link to a Python pull request on GitHub. Stop it whenever you like: it
 
 ## Run it
 
-Needs Node 22.18+, git, Docker, and a free Gemini API key. A free Groq key (`GROQ_API_KEY`) adds more models.
+Needs Node 22.18+ and git. To look at the finished check, that's all. For a check of your own it also needs Docker and a free
+Gemini API key. Free keys from NVIDIA (`NVIDIA_API_KEY`) and Groq (`GROQ_API_KEY`) add more models and more checks a day.
 
 ```bash
 git clone https://github.com/ishan5608/two-ravens && cd two-ravens
 npm install
-scripts/set-key.sh        # asks for the Gemini key, tests it and saves it in .env
 npm start                 # the screen, at http://localhost:4177
+scripts/set-key.sh        # for your own checks: asks for the Gemini key, tests it, saves it in .env. Then start again
 ```
 
 Or in a terminal:
@@ -46,10 +47,13 @@ needed for private repositories and for posting comments.
 3. **The flight.** Every trial runs on both versions. The runner adds hundreds of inputs of its own by changing one thing
    at a time: `None`, empty, another type, repeated, 40 times longer, words from the diff. Random numbers, ids, temporary
    names and the clock are the same for both versions, so chance never looks like a change.
-4. **A closer look.** One more agent sees the results and writes trials for changed lines that no input has reached.
+4. **A closer look.** One more agent sees the results and writes trials for changed lines that no input has reached. Meanwhile
+   the strongest free model has thought for a minute or two about what most likely broke. Its trials fly in this second round.
 5. **Settle.** Differences run twice more in new containers. What doesn't come back exactly is dropped. Then each input is
    made as small as possible.
-6. **Three votes.** Which promise speaks of which changed input? What no promise speaks of is a surprise.
+6. **Three votes.** Which promise speaks of which changed input? What no promise speaks of is a surprise. Code sets limits here:
+   an error in place of another error never proves a fix, and something that worked and now fails only belongs to a promise
+   that speaks of refusing or removing.
 7. **The maintainer decides**: comment, intended or skip. Nothing is posted without a yes. What was intended is remembered
    and shown to the agents at the project's next review.
 
@@ -82,13 +86,18 @@ Every free model has limits a minute and a day. `src/traffic.ts` keeps one logbo
 questions go to the models that only take small ones, large ones to the rest, and a model that refuses is left alone for as
 long as it asks. When all are used up, the check pauses and says when to carry on. `npm run traffic` shows who is free.
 
+`src/scout.ts` can send the search for the likeliest breaks to a paid model instead. It's off by default, writes down what
+every request costs, and stops at a limit. Every score says which models were used.
+
 ## Why it can't bluff
 
 | The model could | What stops it |
 | --- | --- |
 | claim a change that isn't there | Results come only from running the code, twice more to be sure |
 | invent a promise | A quote that isn't in the description, word for word, is thrown out |
-| invent an example | The script under each finding is made by code, and ran on both versions before it's shown |
+| invent an example | The script under each finding is made by code, and ran on both versions before it's shown. Where that isn't possible, the report says so |
+| blame the change for an old problem | An error that the old version also gives for other inputs is no finding |
+| fake a situation that no caller has | A trial that swaps parts of the library, or uses its private names, is refused |
 | hide something it found | An error, a hang or lost data is always listed, whatever the model thinks of it |
 | write a title that says too much | Code checks every name and value in it, Future AGI's groundedness eval checks the rest. If it fails, code writes the title |
 | sound sure about code it never ran | The report lists changed lines that no input reached |

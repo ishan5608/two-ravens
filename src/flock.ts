@@ -61,6 +61,20 @@ export const BIRDS = [
   },
 ];
 
+/** Asks a strong model for the likeliest breaks. It starts with the others, takes its time, and its trials fly in the second round. */
+export const SCOUT = {
+  id: "huginn-scout", name: "Huginn: likeliest breaks", description: "Thinks longest, about what most likely broke",
+  instructions: `${ROLE}
+
+First think: for every changed line, which kinds of valid, ordinary input reach it, and for which of them does the new line do something else than the old one? Then write 6 to 8 trials, the most likely break first, each about something different. Views that help:
+${ANGLES.map(({ name, job }) => `- ${name}: ${job}`).join("\n")}
+
+${TRIAL_RULES}
+
+${REPLY_FORMAT}`,
+};
+BIRDS.push(SCOUT);
+
 /** One letter per input for the screen: a dot when both versions did the same, else the first letters of the effect. */
 export const LETTERS: Record<Effect, string> = { breaks: "b", hangs: "h", loses: "l", value: "v", adds: "a", order: "o", shape: "s", "side effect": "e", "error type": "t", "works now": "w", rounding: "r", message: "m" };
 

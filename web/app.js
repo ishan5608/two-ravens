@@ -40,14 +40,14 @@ const lessMotion = matchMedia("(prefers-reduced-motion: reduce)");
 
 const STEPS = {
   environment: "made to run", context: "code read", "huginn-values": "odd values", "huginn-removed": "removed lines", "huginn-sizes": "sizes", "huginn-state": "state", "huginn-mixes": "combinations", "huginn-texts": "text",
-  "muninn-reads": "text read", "muninn-promises": "promises", flight: "first round", "huginn-closer": "closer look", "second-flight": "second round", settle: "confirmed", "muninn-fit": "three votes", evidence: "scripts", "muninn-judge": "judged", report: "report",
+  "muninn-reads": "text read", "muninn-promises": "promises", flight: "first round", "huginn-scout": "likeliest breaks", "huginn-closer": "closer look", "second-flight": "second round", settle: "confirmed", "muninn-fit": "three votes", evidence: "scripts", "muninn-judge": "judged", report: "report",
 };
 /** The same steps as a person would tell them. */
 const STAGES = [
   { name: "Get both versions to run", steps: ["environment"] },
   { name: "Read the code and the text", steps: ["context", "muninn-reads"] },
   { name: "Write trials", steps: ["huginn-values", "huginn-removed", "huginn-sizes", "huginn-state", "huginn-mixes", "huginn-texts", "muninn-promises"] },
-  { name: "Run every input on both versions", steps: ["flight", "huginn-closer", "second-flight"] },
+  { name: "Run every input on both versions", steps: ["flight", "huginn-scout", "huginn-closer", "second-flight"] },
   { name: "Run what differs again, to be sure", steps: ["settle", "muninn-fit", "evidence"] },
   { name: "Hold each finding against its evidence", steps: ["muninn-judge", "report"] },
 ];

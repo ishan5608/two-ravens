@@ -19,11 +19,12 @@ export const LANES: Lane[] = [
   ...["gemini-3.5-flash-lite", "gemini-3.1-flash-lite"].map((name) => ({ model: `google:${name}`, rpm: 14, tpm: 240_000, largest: 200_000 })),
   { model: "groq:openai/gpt-oss-120b", rpm: 9, tpm: 7800, rpd: 98, tpd: 195_000, largest: 5700, onlyTrials: true, answer: 3200, effort: "medium" },
   { model: "groq:openai/gpt-oss-20b", rpm: 9, tpm: 7800, rpd: 98, tpd: 195_000, largest: 5700, onlyTrials: true, answer: 3200, effort: "low" },
-  ...["gemini-3-flash-preview", "gemini-3.8-flash", "gemini-3.6-flash", "gemini-4-hydrogen", "gemini-helium"].map((name) => ({ model: `google:${name}`, rpm: 4, tpm: 240_000, largest: 200_000 })),
-  // Reads a pull request's text as well as Gemini does, but takes most of a minute. NVIDIA names no daily limit, and the
-  // number per minute is what others report.
   // Much larger, and on Dec 30, 2026 it answered in 8 to 37 seconds, when four other free models there never said a word.
   { model: "nvidia:nvidia/nemotron-3-ultra-550b-a55b", rpm: 30, tpm: 1_000_000, largest: 100_000 },
+  // On Dec 30, 2026 the first two answered most of the time, within one or two minutes. The others were mostly too busy.
+  ...["gemini-4-hydrogen", "gemini-3-flash-preview", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.6-flash", "gemini-4-helium", "gemini-helium"].map((name) => ({ model: `google:${name}`, rpm: 4, tpm: 240_000, largest: 200_000, strong: true })),
+  // Reads a pull request's text as well as Gemini does, but takes most of a minute. NVIDIA names no daily limit, and the
+  // number per minute is what others report.
   { model: "nvidia:nvidia/nemotron-3.5-super-vl-120b-a12b", rpm: 30, tpm: 1_000_000, largest: 100_000, effort: "low" },
   // Fifty a day for the whole account. Last, because on Dec 29, 2026 its free models were all too busy to answer.
   ...["z-ai/glm-5.3:free", "prime-intellect/intellect-4:free"].map((name) => ({ model: `openrouter:${name}`, pool: "openrouter", rpm: 18, tpm: 1_000_000, rpd: 49, largest: 150_000 })),
@@ -39,6 +40,8 @@ export const LOGBOOK = process.env.TWO_RAVENS_TRAFFIC ?? join(homedir(), ".cache
 export const EFFORT = { modelSettings: { reasoningEffort: process.env.TWO_RAVENS_EFFORT ?? "high" } };
 
 const SECOND_TRY_MS = 25_000;
+/** A strong model often thinks for two minutes. Asking another one sooner would only use both up. */
+const STRONG_TRY_MS = 150_000;
 const pause = (ms: number, signal: AbortSignal) => new Promise<void>((resolve, reject) => {
   if (signal.aborted) return reject(signal.reason);
   const timer = setTimeout(() => { signal.removeEventListener("abort", stop); resolve(); }, ms);
@@ -52,7 +55,7 @@ const sizeOf = (request: Parameters<ModelProvider["generate"]>[0]) => Math.ceil(
 const isCutOff = (response: ModelResponse) => (response.raw as { choices?: { finish_reason?: string }[] } | undefined)?.choices?.[0]?.finish_reason === "length";
 
 /** The questions of a whole flock, spread over all models that the keys allow. */
-export function createLadder(say: (line: string) => void = () => {}, traffic = new Traffic(LOGBOOK, lanes()), providerOf: (model: string) => ModelProvider = (model) => createProviderFromModel(model, /^nvidia/.test(model) ? { timeoutMs: 180_000, firstByteTimeoutMs: 120_000, retry: false } : { timeoutMs: 100_000, firstByteTimeoutMs: 45_000, retry: false })): ModelProvider & { readonly answered: Record<string, number> } {
+export function createLadder(say: (line: string) => void = () => {}, traffic = new Traffic(LOGBOOK, lanes()), providerOf: (model: string) => ModelProvider = (model) => createProviderFromModel(model, laneOf(model).strong ? { timeoutMs: 300_000, firstByteTimeoutMs: 280_000, retry: false } : /^nvidia/.test(model) ? { timeoutMs: 180_000, firstByteTimeoutMs: 120_000, retry: false } : { timeoutMs: 100_000, firstByteTimeoutMs: 45_000, retry: false })): ModelProvider & { readonly answered: Record<string, number> } {
   if (traffic.lanes.length === 0) throw new Error("No model can be asked: set GEMINI_API_KEY or GROQ_API_KEY in .env");
   const providers = new Map(traffic.lanes.map(({ model }) => [model, providerOf(model)]));
   const answered: Record<string, number> = {};
@@ -73,7 +76,8 @@ export function createLadder(say: (line: string) => void = () => {}, traffic = n
       const tokens = sizeOf(request);
       // The trials of Huginn's flock and of Muninn are run on both versions, so a weaker model can't do harm there.
       const writesTrials = /^(huginn-|muninn-promises$)/.test(request.agent?.id ?? "");
-      const without = new Set(traffic.lanes.filter(({ onlyTrials }) => onlyTrials && !writesTrials).map(({ model }) => model));
+      const scouts = request.agent?.id === "huginn-scout";
+      const without = new Set(traffic.lanes.filter(({ onlyTrials, strong }) => (onlyTrials && !writesTrials) || (scouts && !strong)).map(({ model }) => model));
       const outer = request.signal ?? new AbortController().signal;
       let last: unknown;
       const began = Date.now();
@@ -129,7 +133,7 @@ export function createLadder(say: (line: string) => void = () => {}, traffic = n
           const sent = new Promise<string>((resolve) => { asked = resolve; });
           const one = attempt(stop.signal, without, asked!);
           const other = sent.then(async (model) => {
-            await pause(SECOND_TRY_MS, stop.signal);
+            await pause(scouts ? STRONG_TRY_MS : SECOND_TRY_MS, stop.signal);
             return attempt(stop.signal, new Set([...without, model]), () => {});
           });
           other.catch(() => {});

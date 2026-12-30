@@ -61,7 +61,7 @@ const goOnWith = <T>(nothing: T) => (error: unknown): T => {
 /** Searches that were saved without a single trial get another chance, as long as nothing has run yet. */
 function forgetEmptyHands(folder: ReviewFolder): void {
   if (folder.saved("flight")) return;
-  const empty = ANGLES.map(({ id }) => `huginn-${id}`).filter((step) => folder.saved<{ value: { trials: unknown[] } }>(step)?.value.trials.length === 0);
+  const empty = [...ANGLES.map(({ id }) => `huginn-${id}`), "huginn-scout"].filter((step) => folder.saved<{ value: { trials: unknown[] } }>(step)?.value.trials.length === 0);
   const promises = folder.saved<{ value: Promises }>("muninn-promises")?.value;
   if (promises?.trials.length === 0 && promises.claims.some(({ kind }) => kind === "changes")) empty.push("muninn-promises");
   if (empty.length === 0) return;
@@ -201,24 +201,31 @@ export async function runReview(folder: ReviewFolder, options: ReviewOptions): P
       folder.emit("flight", { round: 1, reports: report(flight) });
       return { trials: flight.trials.length, inputs: flight.reports.reduce((sum, { marks }) => sum + marks.length, 0) };
     };
+    // The strong models have few free requests and are often busy. Without them the review goes on, one view poorer.
+    steps["huginn-scout"] = async (run) => {
+      const { trials } = await folder.once("huginn-scout", async () => {
+        const paid = scoutSettings();
+        return { trials: await (paid ? scout(material, paid) : askTrials("huginn-scout", material, under(run))).catch((error: unknown) => {
+          say(`Nobody was free to look for the likeliest breaks: ${cut(error instanceof Error ? error.message : String(error), 160)}`);
+          return [];
+        }) };
+      });
+      return { trials: trials.length };
+    };
     steps["huginn-closer"] = async (run) => {
       const closer = await folder.once("huginn-closer", async () => {
         const { trials, reports } = have<Flight>("flight");
         const text = describeRound(trials, reports, describeUnreached(comparison, new Set([...context.outside, ...reports.flatMap(({ reached }) => reached)])));
         if (!text) return { trials: [] };
-        const paid = scoutSettings();
-        const [closer, scouted] = await Promise.all([
-          askTrials("huginn-closer", `${material}\n\n# The first round\n${text}`, under(run)).catch(goOnWith([])),
-          paid ? scout(material, paid).catch((error: unknown) => { say(`The paid search didn't come back: ${cut(error instanceof Error ? error.message : String(error), 160)}`); return []; }) : [],
-        ]);
-        return { trials: [...closer, ...scouted.map((trial) => ({ ...trial, name: `scout: ${trial.name}` }))] };
+        return { trials: await askTrials("huginn-closer", `${material}\n\n# The first round\n${text}`, under(run)).catch(goOnWith([])) };
       });
       folder.emit("bird", { bird: "huginn-closer", angle: "a closer look", trials: closer.trials.map(({ name }) => name) });
       return { trials: closer.trials.length };
     };
     steps["second-flight"] = async () => {
       const flight = await folder.once<Flight>("second-flight", async () => {
-        const { trials } = have<{ trials: { name: string; code: string }[] }>("huginn-closer");
+        const { trials: likely } = have<{ trials: { name: string; code: string }[] }>("huginn-scout");
+        const trials = [...have<{ trials: { name: string; code: string }[] }>("huginn-closer").trials, ...likely.map((trial) => ({ ...trial, name: `scout: ${trial.name}` }))];
         return trials.length === 0 ? { trials: [], reports: [] } : fly(trials.map((trial) => ({ ...trial, name: `closer look: ${trial.name}` })), have<Flight>("flight").trials.length + 1);
       });
       folder.emit("flight", { round: 2, reports: report(flight) });
@@ -377,7 +384,7 @@ export async function runReview(folder: ReviewFolder, options: ReviewOptions): P
     // ---------- the workflow ----------
     const first = [...ANGLES.map(({ id }) => `huginn-${id}`), "muninn-promises"];
     const chain = ["flight", "huginn-closer", "second-flight", "settle", "muninn-fit", "evidence", "muninn-judge", "report"];
-    const names = [...first, ...chain];
+    const names = [...first, "huginn-scout", ...chain];
     const tools = new ToolRegistry();
     for (const [name, execute] of Object.entries(steps)) tools.register(tool({ name: `ravens_${name.replaceAll("-", "_")}`, description: `Review step: ${name}`, inputSchema: { review: "string" }, annotations: { idempotent: true }, execute: async (_input: unknown, run: ToolExecutionContext) => (await execute(run)) as never }));
     const node = (name: string) => toolStep(name, `ravens_${name.replaceAll("-", "_")}`, { arguments: { review: "{{input.review}}" } });
@@ -386,6 +393,7 @@ export async function runReview(folder: ReviewFolder, options: ReviewOptions): P
       steps: [inputStep(), ...names.map(node), waitStep("maintainer", { resumeKey: "maintainer", reason: "The maintainer decides what is posted." }), node("comment"), outputStep("final", { inputFrom: "nodes.comment.content" })],
       edges: [
         ...first.flatMap((name) => [workflowEdge("input", name), workflowEdge(name, "flight")]),
+        workflowEdge("input", "huginn-scout"), workflowEdge("huginn-scout", "second-flight"),
         ...chain.slice(1).map((name, i) => workflowEdge(chain[i], name)),
         workflowEdge("report", "maintainer"), workflowEdge("maintainer", "comment"), workflowEdge("comment", "final"),
       ],

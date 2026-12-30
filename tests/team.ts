@@ -14,6 +14,7 @@ export function team(log?: string, wait = 0): ModelProvider {
     const all = text(request);
     const angle = angles.find(([name]) => all.includes(`Your angle: ${name}.`));
     if (angle) return [angle[0], angle[1]];
+    if (all.includes("the most likely break first")) return ["scout", block("likely", "[(4, 1)]", "shapes.double(*x)")];
     if (all.includes("Take a closer look")) return ["closer", block("again", "[1]", "shapes.double(x)")];
     if (all.includes("Go through every line in order")) return ["reads", '{"lines": [{"line": 1, "kind": "internal", "says": ""}]}'];
     if (all.includes("Your only question: which claim")) return ["fit", '{"situations": [], "inputs": []}'];

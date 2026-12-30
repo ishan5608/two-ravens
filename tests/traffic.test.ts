@@ -90,6 +90,12 @@ test("a model for trials only is never asked to judge", async () => {
   const ask = async (id: string) => (await ladder.generate({ ...question, agent: { id } } as unknown as ModelRequest)).content;
   assert.deepEqual([await ask("huginn-values"), await ask("muninn-judge"), await ask("muninn-reads"), await ask("muninn-promises")], [narrow.model, wide.model, wide.model, narrow.model]);
 });
+test("the likeliest breaks are a question for strong models only, and they still help the others out", async () => {
+  const strong: Lane = { model: "strong:one", rpm: 10, tpm: 1e6, largest: 1e5, strong: true };
+  const ask = async (lanes: Lane[], id: string) => (await createLadder(undefined, new Traffic(file(), lanes), (model) => provider(model, async () => ({ content: model }))).generate({ ...question, agent: { id } } as unknown as ModelRequest)).content;
+  assert.deepEqual([await ask([wide, strong], "huginn-scout"), await ask([wide, strong], "muninn-judge"), await ask([strong], "muninn-judge")], ["strong:one", wide.model, "strong:one"]);
+  await assert.rejects(ask([wide], "huginn-scout"));
+});
 test("when every model is used up, it says when to go on", async () => {
   const until = Date.now() + 3 * 3_600_000;
   const lanes: Lane[] = [{ model: "a:one", rpm: 10, tpm: 1e6, largest: 1e5 }, { model: "b:two", rpm: 10, tpm: 1e6, largest: 1e5 }];
