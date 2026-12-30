@@ -21,12 +21,18 @@ export async function api(path: string): Promise<any> {
   throw new Error(`GitHub answered ${response.status} for ${path}`);
 }
 
+/** Says no before anything is downloaded. Three thousand files is also the most that GitHub itself lists for a pull request. */
+export function refuseHuge({ changed_files = 0, additions = 0, deletions = 0 }: { changed_files?: number; additions?: number; deletions?: number }): void {
+  if (changed_files > 3000) throw new Error(`This pull request is far too large to review: it changes ${changed_files.toLocaleString("en")} files and ${(additions + deletions).toLocaleString("en")} lines.`);
+}
+
 export interface FetchedPullRequest { title: string; project: string; repo: string; baseSha: string; headSha: string; description: string; author: string }
 
 /** Downloads only the two versions a review compares, not the project's history. */
 export async function fetchPullRequest(pull: PullRequest, cache: string): Promise<FetchedPullRequest> {
   const name = `repos/${pull.owner}/${pull.repo}`;
   const info = await api(`${name}/pulls/${pull.number}`);
+  refuseHuge(info);
   const headSha: string = info.head.sha;
   // The branch point, so that later work on the main branch isn't taken for part of this change.
   const baseSha: string = (await api(`${name}/compare/${info.base.sha}...${headSha}?per_page=1`)).merge_base_commit.sha;

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { insideJob, ofTheChange, readTrials, reduce, usesInnerParts, usesPrivateModules } from "../src/flock.ts";
-import { parsePullRequest } from "../src/github.ts";
+import { parsePullRequest, refuseHuge } from "../src/github.ts";
 import { announcedBy, canPromise, countVotes, keepsIn, linesOf, namesOnly, ownWords, claimsOf, readClaimTrials, type Claim, type Fits, type Judged } from "../src/muninn.ts";
 import { headlineOf, markdown, type Evidence, type PromiseResult, type Report, type Surprise } from "../src/report.ts";
 import { assign, droppedImports, isAboutImport, plainTitle, sort, type Finding } from "../src/review.ts";
@@ -153,6 +153,10 @@ test("scores count the known break only when the later fix is about it", () => {
   assert.equal(scoreOf("regression", report([]), [], true), "promised");
   assert.equal(scoreOf("clean", report([surprise()]), [], false), "alarm");
   assert.equal(scoreOf("announced", report([], [promise("changes", "kept")]), [], false), "right");
+});
+test("a pull request that deletes a whole project is refused before anything is downloaded", () => {
+  assert.throws(() => refuseHuge({ changed_files: 59_151, additions: 0, deletions: 13_271_239 }), /59,151 files and 13,271,239 lines/);
+  refuseHuge({ changed_files: 12, additions: 400, deletions: 9 });
 });
 test("pull request links", () => {
   assert.deepEqual(parsePullRequest("https://github.com/pytoolz/toolz/pull/12/files"), { owner: "pytoolz", repo: "toolz", number: 12 });

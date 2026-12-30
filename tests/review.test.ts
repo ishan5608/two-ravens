@@ -121,6 +121,13 @@ test("a change without Python code is refused in plain words", async () => {
   const folder = ReviewFolder.create(join(root, "runs"), { title: "t", project: "p", repo, baseSha: headSha, headSha, description: "", decisions: [] }, "empty");
   await assert.rejects(runReview(folder, { provider: team() }), /no Python code/);
 });
+test("when the versions can't even be read, the page hears why and the review isn't left locked", async () => {
+  const folder = create("unreadable");
+  const broken = ReviewFolder.create(join(folder.path, ".."), { ...folder.start, baseSha: "0".repeat(40) }, "unreadable-2");
+  await assert.rejects(runReview(broken, { provider: team() }));
+  assert.match(readFileSync(join(broken.path, "events.jsonl"), "utf8"), /"type":"failed"/);
+  assert.equal(broken.worker, undefined);
+});
 test("two processes can't work on one review, but a dead one's lock is ignored", () => {
   const folder = create("locks");
   writeFileSync(join(folder.path, "worker"), String(process.ppid));

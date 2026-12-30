@@ -7,7 +7,7 @@ import {
   type AgentWorkflowCheckpoint, type ModelProvider, type ToolExecutionContext,
 } from "@future-agi/omega-core";
 import { ANGLES } from "./angles.ts";
-import { isUsedUp } from "./errors.ts";
+import { explain, isUsedUp } from "./errors.ts";
 import { Comparison } from "./comparison.ts";
 import { describeContext, readContext, type Context } from "./context.ts";
 import { docker, type Environment } from "./environment.ts";
@@ -78,7 +78,15 @@ export async function runReview(folder: ReviewFolder, options: ReviewOptions): P
   forgetEmptyHands(folder);
   const kept = folder.finished;
   folder.emit("worker", { pid: process.pid, resumed: kept.length > 0, kept });
-  const comparison = new Comparison(start.repo, start.baseSha, start.headSha, join(folder.path, "code"));
+  let comparison: Comparison;
+  try {
+    comparison = new Comparison(start.repo, start.baseSha, start.headSha, join(folder.path, "code"));
+  } catch (error) {
+    // The page has to hear about this too. Otherwise it only sees a process that is gone, and says that somebody killed it.
+    folder.emit("failed", { text: explain(error) });
+    unlock();
+    throw error;
+  }
   const ravens = new Ravens(provider);
   const label = `two-ravens.review=${folder.id}`;
   try {

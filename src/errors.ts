@@ -10,6 +10,7 @@ export function isTemporary(error: unknown): boolean {
 /** The provider's quota errors are long JSON. This says what to do instead. */
 export function explain(error: unknown): string {
   const text = error instanceof Error ? error.message : String(error);
+  if (/\bENOBUFS\b/.test(text)) return "This change is far too large to review.";
   if (!/\b429\b|RESOURCE_EXHAUSTED/.test(text)) return text;
   return /PerDay/.test(text)
     ? "The model's daily request limit is used up. Continue after it resets, or set TWO_RAVENS_MODEL to another model."
