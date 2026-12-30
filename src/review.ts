@@ -1,3 +1,4 @@
+import { scout, scoutSettings } from "./scout.ts";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
@@ -197,7 +198,12 @@ export async function runReview(folder: ReviewFolder, options: ReviewOptions): P
         const { trials, reports } = have<Flight>("flight");
         const text = describeRound(trials, reports, describeUnreached(comparison, new Set([...context.outside, ...reports.flatMap(({ reached }) => reached)])));
         if (!text) return { trials: [] };
-        return { trials: await askTrials("huginn-closer", `${material}\n\n# The first round\n${text}`, under(run)).catch(goOnWith([])) };
+        const paid = scoutSettings();
+        const [closer, scouted] = await Promise.all([
+          askTrials("huginn-closer", `${material}\n\n# The first round\n${text}`, under(run)).catch(goOnWith([])),
+          paid ? scout(material, paid).catch((error: unknown) => { say(`The paid search didn't come back: ${cut(error instanceof Error ? error.message : String(error), 160)}`); return []; }) : [],
+        ]);
+        return { trials: [...closer, ...scouted.map((trial) => ({ ...trial, name: `scout: ${trial.name}` }))] };
       });
       folder.emit("bird", { bird: "huginn-closer", angle: "a closer look", trials: closer.trials.map(({ name }) => name) });
       return { trials: closer.trials.length };
