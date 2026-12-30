@@ -34,6 +34,18 @@ const ask = (method: string, path: string, headers: Record<string, string> = {},
 });
 const own = () => ({ origin: `http://localhost:${PORT}` });
 
+test("without any key the page still opens, and only a new check asks for one", async () => {
+  const port = PORT + 1;
+  const bare = spawn(process.execPath, [fileURLToPath(new URL("../src/server.ts", import.meta.url))], { env: { ...process.env, TWO_RAVENS_RUNS: root, PORT: String(port), GEMINI_API_KEY: "", GROQ_API_KEY: "", NVIDIA_API_KEY: "", TWO_RAVENS_MODEL: "" }, stdio: ["ignore", "pipe", "inherit"] });
+  try {
+    await new Promise((resolve) => bare.stdout!.once("data", resolve));
+    assert.equal((await fetch(`http://localhost:${port}/replays/example.json`)).status, 200);
+    const answer = await fetch(`http://localhost:${port}/api/reviews`, { method: "POST", headers: { origin: `http://localhost:${port}` }, body: '{"link":"https://github.com/o/r/pull/1"}' });
+    assert.deepEqual([answer.status, /needs a free Gemini key/.test(await answer.text())], [400, true]);
+  } finally {
+    bare.kill();
+  }
+});
 test("shows the page and the reviews", async () => {
   assert.match((await ask("GET", "/")).text, /<title>Two Ravens<\/title>/);
   assert.equal(JSON.parse((await ask("GET", "/api/reviews")).text)[0].id, "one");

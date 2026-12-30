@@ -22,6 +22,8 @@ export const LANES: Lane[] = [
   ...["gemini-3-flash-preview", "gemini-3.8-flash", "gemini-3.6-flash", "gemini-4-hydrogen", "gemini-helium"].map((name) => ({ model: `google:${name}`, rpm: 4, tpm: 240_000, largest: 200_000 })),
   // Reads a pull request's text as well as Gemini does, but takes most of a minute. NVIDIA names no daily limit, and the
   // number per minute is what others report.
+  // Much larger, and on Dec 30, 2026 it answered in 8 to 37 seconds, when four other free models there never said a word.
+  { model: "nvidia:nvidia/nemotron-3-ultra-550b-a55b", rpm: 30, tpm: 1_000_000, largest: 100_000 },
   { model: "nvidia:nvidia/nemotron-3.5-super-vl-120b-a12b", rpm: 30, tpm: 1_000_000, largest: 100_000, effort: "low" },
   // Fifty a day for the whole account. Last, because on Dec 29, 2026 its free models were all too busy to answer.
   ...["z-ai/glm-5.3:free", "prime-intellect/intellect-4:free"].map((name) => ({ model: `openrouter:${name}`, pool: "openrouter", rpm: 18, tpm: 1_000_000, rpd: 49, largest: 150_000 })),

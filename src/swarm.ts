@@ -132,15 +132,20 @@ export function group(result: TrialResult): Difference[] {
   return [...groups.values()].sort((a, b) => EFFECTS.indexOf(a.effect) - EFFECTS.indexOf(b.effect) || b.count - a.count);
 }
 
+/** How many examples of one kind get a closer look. What got worse for a caller hides more than one story, what got better rarely does. */
+const PLACES: Record<Effect, number> = { breaks: 6, hangs: 3, loses: 6, value: 6, adds: 3, order: 3, shape: 2, "side effect": 3, "error type": 2, "works now": 2, rounding: 1, message: 1 };
+
 /**
  * The differences worth a closer look, at most `limit`. Many trials show the same thing, so they take turns: one from
- * every kind first, then a second example of each, from another trial if possible.
+ * every kind first, then a second example of each, from another trial if possible. The worst kinds choose first, and
+ * within a kind the trials that `first` names.
  */
-export function pick(differences: Difference[], limit = 12, perKind = 4): Difference[] {
+export function pick(differences: Difference[], limit = 18, first: ReadonlySet<number> = new Set()): Difference[] {
   const lines = [...kindsOf(differences).values()].map((list) => {
-    const first = [...new Map(list.map((difference) => [difference.trial, difference])).values()];
-    return [...first, ...list.filter((difference) => !first.includes(difference))].slice(0, perKind);
-  });
+    const sorted = [...list].sort((a, b) => Number(first.has(b.trial)) - Number(first.has(a.trial)));
+    const one = [...new Map([...sorted].reverse().map((difference) => [difference.trial, difference])).values()].reverse();
+    return [...one, ...sorted.filter((difference) => !one.includes(difference))].slice(0, PLACES[list[0].effect]);
+  }).sort((a, b) => EFFECTS.indexOf(a[0].effect) - EFFECTS.indexOf(b[0].effect));
   const picked: Difference[] = [];
   for (let turn = 0; picked.length < limit && lines.some((line) => line.length > turn); turn++) {
     for (const line of lines) if (line[turn] && picked.length < limit) picked.push(line[turn]);

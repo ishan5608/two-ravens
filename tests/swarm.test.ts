@@ -142,7 +142,12 @@ test("names what happened to a caller", () => {
 test("picks every kind of difference before a second one of the same kind", () => {
   const make = (trialId: number, effect: Difference["effect"], places: number[]): Difference => ({ trial: trialId, effect, count: 1, inputs: [0], others: [], example: { index: 0, origin: "given", x: "1", old: returned("1"), new: returned("2"), places } });
   const many = Array.from({ length: 20 }, (_, i) => make(i, "value", [0]));
-  const picked = pick([...many, make(30, "breaks", [1]), make(31, "message", [1])], 6);
+  const picked = pick([...many, make(30, "breaks", [1]), make(31, "message", [1])], 10);
   assert.equal(picked[0].effect, "breaks");
-  assert.equal(picked.length, 5); // four of the common kind, and wording never
+  assert.equal(picked.length, 7); // six of the common kind, and wording never
+  // What got better takes no places from what got worse, and the trials that aim best go first.
+  const better = Array.from({ length: 9 }, (_, i) => make(40 + i, "works now", [i % 2]));
+  const mixed = pick([...better, ...many], 8, new Set([17]));
+  assert.deepEqual([mixed.filter(({ effect }) => effect === "works now").length, mixed.filter(({ effect }) => effect === "value").length], [4, 4]);
+  assert.ok(mixed.some(({ trial }) => trial === 17));
 });

@@ -5,7 +5,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { RUNS, startFromLink } from "./cli.ts";
-import { loadEnv } from "./env.ts";
+import { needKey, readEnv } from "./env.ts";
 import { explain } from "./errors.ts";
 import type { Report } from "./report.ts";
 import type { MaintainerAnswer } from "./review.ts";
@@ -86,6 +86,7 @@ async function handle(request: IncomingMessage, response: ServerResponse): Promi
   if (reviews !== "reviews") return send(404, { error: "Not found" });
   if (!id && request.method === "GET") return send(200, ReviewFolder.ids(RUNS).slice(-30).reverse().map(summary));
   if (!id && request.method === "POST") {
+    needKey();
     const folder = await startFromLink(String((await body(request)).link ?? ""));
     startWorker(folder);
     return send(201, { id: folder.id });
@@ -115,7 +116,7 @@ async function handle(request: IncomingMessage, response: ServerResponse): Promi
   return send(404, { error: "Not found" });
 }
 
-loadEnv();
+readEnv();
 createServer((request, response) => {
   handle(request, response).catch((error: unknown) => {
     if (!response.headersSent) response.writeHead(400, { "content-type": TYPES[".json"] }).end(JSON.stringify({ error: explain(error) }));

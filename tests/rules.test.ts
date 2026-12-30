@@ -108,6 +108,10 @@ test("nothing measured disappears because a model plays it down", () => {
   // 1 raises, so it stays. 3 wasn't judged and loses data, so it stays. 5 repeats the error of 1.
   assert.deepEqual([surprises.map(({ finding: { id } }) => id), minor.map(({ id }) => id)], [[1, 3], [2]]);
 });
+test("what worked and breaks now can't be waved away as invalid input, it only goes last", () => {
+  const { surprises, minor } = sort([finding(1, "breaks"), finding(2, "breaks", "other"), finding(3)], [judged(1, { input: "invalid" }), judged(2), judged(3, { input: "invalid" })], []);
+  assert.deepEqual([surprises.map(({ finding: { id }, matters }) => [id, matters]), minor.map(({ id }) => id)], [[[2, "high"], [1, "medium"]], [3]]);
+});
 test("inner parts may change when the public way behaves the same", () => {
   assert.deepEqual(sort([finding(1, "value", "a", true), finding(2)], [judged(1), judged(2)], []).surprises.map(({ finding: { id } }) => id), [2]);
   assert.equal(sort([finding(1, "value", "a", true)], [judged(1)], []).surprises.length, 1);
