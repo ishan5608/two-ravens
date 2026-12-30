@@ -12,6 +12,7 @@ import { Comparison } from "./comparison.ts";
 import { describeContext, readContext, type Context } from "./context.ts";
 import { docker, type Environment } from "./environment.ts";
 import { ofTheChange, LETTERS, describeOutcome, describeRound, describeUnreached, insideJob, readTrials, reduce, usesInnerParts, usesPrivateModules, type TrialReport } from "./flock.ts";
+import { sendTop } from "./trace.ts";
 import { countVotes, describeClaims, announcedBy, announcedSchema, claimsOf, describeInputs, fitSchema, judgeSchema, linesOf, namesOnly, ownWords, readClaimTrials, readingSchema, type Judged, type Promises, type Reading } from "./muninn.ts";
 import { Ravens, type TraceParent } from "./ravens.ts";
 import { headlineOf, markdown, type Evidence, type PromiseResult, type Report, type Surprise, type Wording } from "./report.ts";
@@ -117,9 +118,10 @@ export async function runReview(folder: ReviewFolder, options: ReviewOptions): P
       if (!saved) throw new Error(`Step "${step}" is missing`);
       return saved.value;
     };
-    // One review is one trace in Future AGI, also when it was killed and resumed: the id comes from the review's name.
+    // One review is one trace in Future AGI, also when it was killed and resumed: the id comes from the review's folder.
     const hex = (text: string, length: number) => createHash("sha256").update(text).digest("hex").slice(0, length);
-    const trace: TraceParent = { traceId: hex(folder.id, 32), spanId: hex(`${folder.id} root`, 16), sampled: true };
+    const place = folder.path.split(/[\\/]/).slice(-2).join("/");
+    const trace: TraceParent = { traceId: hex(place, 32), spanId: hex(`${place} root`, 16), sampled: true };
     const stepSpans = new Map<string, string>();
     /** Hangs an agent's run under the workflow step that asked it. */
     const under = (run: ToolExecutionContext): TraceParent => ({ ...trace, spanId: stepSpans.get(String(run.toolCallId)) ?? trace.spanId });
@@ -418,6 +420,7 @@ export async function runReview(folder: ReviewFolder, options: ReviewOptions): P
     const checkpoint = existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as AgentWorkflowCheckpoint) : undefined;
     const run = checkpoint ? await runner.resume(workflow, input, { checkpoint }) : await runner.run(workflow, input);
     if (run.status === "failed") throw new Error(failureOf(run.output));
+    await sendTop(folder, trace);
     return run.status === "waiting" ? "waiting" : "done";
   } catch (error) {
     folder.emit("failed", { text: error instanceof Error ? error.message : String(error) });
