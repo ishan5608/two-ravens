@@ -29,6 +29,9 @@ MAX_TEXT = 1500
 INPUT_SECONDS = 2.0
 LOAD_SECONDS = 12.0
 FLIGHT_SECONDS = 40.0  # for all trials together
+LATEST_SECONDS = 82.0  # when a library is slow, trials with few inputs get up to twice their time, but never beyond this
+FEW = 80
+SLOW = 0.25
 
 
 # ---------- the same world for both versions ----------
@@ -258,6 +261,7 @@ def put(value, path, new):
     return tuple(items) if type(value) is tuple else items
 
 
+SIGNS = ("-", "*", "&", "!", "~", "+", "not ")
 TOKEN = re.compile(r"\w+|\s+|[^\w\s]")
 
 
@@ -280,6 +284,11 @@ def text_changes(text, words, dice):
             yield "".join(parts[:at] + [word] + parts[at + 1:])
         at = dice.randrange(len(parts))
         yield "".join(parts[:at] + [parts[at].swapcase()] + parts[at + 1:])
+        # A sign in front of a word is another construct in most languages: -1, *p, &x, !done, not x.
+        names = [i for i, part in enumerate(parts) if part[0].isalnum()]
+        for sign in dice.sample(SIGNS, 3) if names else ():
+            at = dice.choice(names)
+            yield "".join(parts[:at] + [sign] + parts[at:])
     yield text + text
     yield " " + text + "\n"
     yield text.replace(" ", "  ") if " " in text else text + " "
@@ -405,10 +414,32 @@ class LetErrorsOut(ast.NodeTransformer):
         return [*node.body, *node.orelse, *node.finalbody]
 
 
+def forgotten(tree):
+    """Modules of the standard library that a trial uses by name and never imports, such as itertools."""
+    bound = {alias.asname or alias.name.split(".")[0] for node in ast.walk(tree) if isinstance(node, (ast.Import, ast.ImportFrom)) for alias in node.names}
+    bound |= {node.id for node in ast.walk(tree) if isinstance(node, ast.Name) and not isinstance(node.ctx, ast.Load)}
+    bound |= {node.arg for node in ast.walk(tree) if isinstance(node, ast.arg)}
+    bound |= {node.name for node in ast.walk(tree) if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))}
+    used = {node.value.id for node in ast.walk(tree) if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name)}
+    return sorted((used - bound) & set(sys.stdlib_module_names))
+
+
 def tidy(code):
     tree = LetErrorsOut()
     new = tree.visit(ast.parse(code))
-    return ast.unparse(ast.fix_missing_locations(new)) if tree.changed else None
+    missing = forgotten(new)
+    if missing:
+        new.body.insert(0, ast.Import(names=[ast.alias(name=name) for name in missing]))
+    return ast.unparse(ast.fix_missing_locations(new)) if tree.changed or missing else None
+
+
+def offers(error):
+    """What there is instead of a name that can't be imported or read from a module of the library."""
+    module = sys.modules.get(getattr(error, "name", None) or "") if isinstance(error, ImportError) else getattr(error, "obj", None)
+    if not isinstance(module, types.ModuleType):
+        return ""
+    names = [name for name in dir(module) if not name.startswith("_")]
+    return f". {module.__name__} offers: {', '.join(names[:60])}" if names else ""
 
 
 def replaced_part(code, namespace):
@@ -490,6 +521,21 @@ def attempt(run, item, places, home, folder, files=()):
     if after != before and not is_iterator(item):
         result["argument"] = after
     return result, sorted(reached)
+
+
+def warm_up(run, item, home, files):
+    """Runs one harmless input in this process, so that the processes made from it have the library's tables already."""
+    streams, folder = (sys.stdout, sys.stderr), os.path.join(home, "warm")
+    signal.setitimer(signal.ITIMER_REAL, 8)
+    try:
+        attempt(run, copy.deepcopy(item), {}, home, folder, files)
+    except BaseException:
+        pass
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        sys.stdout, sys.stderr = streams
+        same_world(home)
+        shutil.rmtree(folder, ignore_errors=True)
 
 
 def script_for(code, x):
@@ -609,7 +655,7 @@ def trial(job, spec, emit):
         if part:
             raise PermissionError(f"it replaces {part}, a part of the library, and no caller does that. Pass such things in through the public API, or leave them out")
     except BaseException as error:
-        emit({"trial": spec["id"], "load": {"kind": "load-error", "type": type(error).__name__, "text": clean(str(error))}})
+        emit({"trial": spec["id"], "load": {"kind": "load-error", "type": type(error).__name__, "text": clean(str(error)) + offers(error)}})
         return
     finally:
         signal.setitimer(signal.ITIMER_REAL, 0)
@@ -640,10 +686,12 @@ def trial(job, spec, emit):
             inputs = [entry for entry in inputs if entry[0] in chosen]
     emit({"trial": spec["id"], "load": {"kind": "ok"}, "given": len(given), "total": len(inputs), **({"code": code} if code else {})})
     files = os.listdir(home)
-    share = FLIGHT_SECONDS * job.get("parallel", 4) / max(len(job["trials"]), job.get("parallel", 4))
-    stop = time.monotonic() + share
-    for index, origin, item in inputs:
-        if time.monotonic() > stop:
+    share = spec.get("share") or FLIGHT_SECONDS * job.get("parallel", 4) / max(len(job["trials"]), job.get("parallel", 4))
+    begun = time.monotonic()
+    warm = False
+    for done, (index, origin, item) in enumerate(inputs):
+        now = time.monotonic()
+        if now > begun + share and (done >= FEW or now > begun + 2 * share or now > job.get("latest", math.inf)):
             emit({"trial": spec["id"], "cut": index})
             break
         plain = source(item, namespace, origins=origins)
@@ -657,7 +705,12 @@ def trial(job, spec, emit):
         answer = forked(lambda: attempt(run, item, places, home, folder, files), spec.get("seconds", INPUT_SECONDS))
         shutil.rmtree(folder, ignore_errors=True)
         outcome, reached = answer if isinstance(answer, list) else (answer, [])
-        emit({"trial": spec["id"], "input": index, "origin": origin, "x": text, "plain": plain is not None, **({"looks": looks} if looks else {}), "outcome": outcome, "places": reached, "ms": round((time.monotonic() - started) * 1000)})
+        took = time.monotonic() - started
+        emit({"trial": spec["id"], "input": index, "origin": origin, "x": text, "plain": plain is not None, **({"looks": looks} if looks else {}), "outcome": outcome, "places": reached, "ms": round(took * 1000)})
+        if not warm and took > SLOW and outcome["kind"] == "returned" and len(inputs) > 5:
+            # Some libraries build large tables when they are first used. Done once here, every later input starts with them.
+            warm = True
+            warm_up(run, item, home, files)
 
 
 def main():
@@ -673,9 +726,14 @@ def main():
         os.write(out, (mark + json.dumps(entry) + "\n").encode())
 
     waiting, running = list(job["trials"]), {}
+    started = time.monotonic()
+    job["latest"] = started + LATEST_SECONDS
     while waiting or running:
         while waiting and len(running) < job.get("parallel", 4):
+            # Trials that don't load leave their time to the ones after them.
+            left = started + FLIGHT_SECONDS - time.monotonic()
             spec = waiting.pop(0)
+            spec["share"] = max(2.0, left * job.get("parallel", 4) / max(len(waiting) + 1 + len(running), job.get("parallel", 4)))
             pid = os.fork()
             if pid == 0:
                 try:

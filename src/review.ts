@@ -11,8 +11,9 @@ import { explain, isUsedUp } from "./errors.ts";
 import { Comparison } from "./comparison.ts";
 import { describeContext, readContext, type Context } from "./context.ts";
 import { docker, type Environment } from "./environment.ts";
-import { ofTheChange, LETTERS, describeOutcome, describeRound, describeUnreached, insideJob, readTrials, reduce, usesInnerParts, usesPrivateModules, type TrialReport } from "./flock.ts";
+import { describeBroken as describeMisfits, ofTheChange, LETTERS, describeOutcome, describeRound, describeUnreached, insideJob, readTrials, reduce, usesInnerParts, usesPrivateModules, type TrialReport } from "./flock.ts";
 import { sendTop } from "./trace.ts";
+import { lifeTrials } from "./life.ts";
 import { countVotes, describeClaims, announcedBy, announcedSchema, claimsOf, describeInputs, fitSchema, judgeSchema, linesOf, namesOnly, ownWords, readClaimTrials, readingSchema, type Judged, type Promises, type Reading } from "./muninn.ts";
 import { Ravens, type TraceParent } from "./ravens.ts";
 import { headlineOf, markdown, type Evidence, type PromiseResult, type Report, type Surprise, type Wording } from "./report.ts";
@@ -199,6 +200,7 @@ export async function runReview(folder: ReviewFolder, options: ReviewOptions): P
       const flight = await folder.once<Flight>("flight", async () => {
         const written = [...have<Promises>("muninn-promises").trials, ...ANGLES.flatMap((angle) => have<{ trials: { name: string; code: string }[] }>(`huginn-${angle.id}`).trials.map((trial) => ({ ...trial, name: `${angle.name}: ${trial.name}` })))];
         if (written.length === 0) throw new Error("None of the ravens came back with a trial. Resume the review to send them again.");
+        written.push(...(await lifeTrials(comparison, context)).map((trial) => ({ ...trial, name: `state and copies: ${trial.name}` })));
         return fly(written, 1);
       });
       folder.emit("flight", { round: 1, reports: report(flight) });
@@ -218,20 +220,32 @@ export async function runReview(folder: ReviewFolder, options: ReviewOptions): P
       }) };
     }));
     steps["huginn-scout"] = async () => ({ trials: (await sendScout()).trials.length });
+    /** Trials that didn't work go back once, with the error. */
+    const mend = (run: ToolExecutionContext) => folder.once("huginn-mender", async () => {
+      const { trials, reports } = have<Flight>("flight");
+      // Whoever isn't back by then is left behind: the closer look is usually done, and somebody waits for the result.
+      const timers: NodeJS.Timeout[] = [];
+      const late = () => new Promise<{ name: string; code: string }[]>((resolve) => { timers.push(setTimeout(() => resolve([]), 90_000)); });
+      const mended = await Promise.all(describeMisfits(trials, reports).map((text) => Promise.race([askTrials("huginn-mender", `${material}\n\n# Trials that didn't work\n${text}`, under(run)).catch(goOnWith([])), late()]))).finally(() => timers.forEach(clearTimeout));
+      return { trials: mended.flat() };
+    });
     steps["huginn-closer"] = async (run) => {
+      const mending = mend(run);
+      mending.catch(() => {}); // it is awaited below, unless the closer look fails first
       const closer = await folder.once("huginn-closer", async () => {
         const { trials, reports } = have<Flight>("flight");
         const text = describeRound(trials, reports, describeUnreached(comparison, new Set([...context.outside, ...reports.flatMap(({ reached }) => reached)])));
         if (!text) return { trials: [] };
         return { trials: await askTrials("huginn-closer", `${material}\n\n# The first round\n${text}`, under(run)).catch(goOnWith([])) };
       });
-      folder.emit("bird", { bird: "huginn-closer", angle: "a closer look", trials: closer.trials.map(({ name }) => name) });
-      return { trials: closer.trials.length };
+      const mended = await mending;
+      folder.emit("bird", { bird: "huginn-closer", angle: "a closer look", trials: [...closer.trials, ...mended.trials].map(({ name }) => name) });
+      return { trials: closer.trials.length + mended.trials.length };
     };
     steps["second-flight"] = async () => {
       const flight = await folder.once<Flight>("second-flight", async () => {
         const { trials: likely } = have<{ trials: { name: string; code: string }[] }>("huginn-scout");
-        const trials = [...have<{ trials: { name: string; code: string }[] }>("huginn-closer").trials, ...likely.map((trial) => ({ ...trial, name: `scout: ${trial.name}` }))];
+        const trials = [...have<{ trials: { name: string; code: string }[] }>("huginn-closer").trials, ...(folder.saved<{ value: { trials: { name: string; code: string }[] } }>("huginn-mender")?.value.trials ?? []).map((trial) => ({ ...trial, name: `repaired: ${trial.name}` })), ...likely.map((trial) => ({ ...trial, name: `scout: ${trial.name}` }))];
         return trials.length === 0 ? { trials: [], reports: [] } : fly(trials.map((trial) => ({ ...trial, name: `closer look: ${trial.name}` })), have<Flight>("flight").trials.length + 1);
       });
       folder.emit("flight", { round: 2, reports: report(flight) });

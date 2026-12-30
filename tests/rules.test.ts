@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { insideJob, ofTheChange, readTrials, reduce, usesInnerParts, usesPrivateModules } from "../src/flock.ts";
+import { describeBroken, insideJob, ofTheChange, readTrials, reduce, usesInnerParts, usesPrivateModules } from "../src/flock.ts";
 import { parsePullRequest, refuseHuge } from "../src/github.ts";
 import { announcedBy, canPromise, countVotes, keepsIn, linesOf, namesOnly, ownWords, claimsOf, readClaimTrials, type Claim, type Fits, type Judged } from "../src/muninn.ts";
 import { headlineOf, markdown, type Evidence, type PromiseResult, type Report, type Surprise } from "../src/report.ts";
@@ -21,7 +21,7 @@ test("reads trials from normal code blocks", () => {
 });
 test("a trial may only do what a caller can do", () => {
   for (const code of ["x._hidden()", "from lib import _part", "from lib._a import _part", "getattr(x, '_level')", "import inspect"]) assert.ok(insideJob(code), code);
-  for (const code of ["class A:\n    def __init__(self):\n        self._n = 1", "x.__class__", "a_b.c_d(1)", "from lib._a._b import Part", "import lib._a as a\nimport json"]) assert.equal(insideJob(code), undefined, code);
+  for (const code of ["class A:\n    def __init__(self):\n        self._n = 1", "x.__class__", "a_b.c_d(1)", "from lib._a._b import Part", "import lib._a as a\nimport json", "tree.data == '_ambig'"]) assert.equal(insideJob(code), undefined, code);
   assert.deepEqual(["from lib._a import Part", "import lib._a", "from lib import part_a", "from __future__ import annotations"].map(usesPrivateModules), [true, true, false, false]);
   const project = { packages: ["lib"], offered: ["split"] };
   assert.equal(usesInnerParts("from lib.engine import Splitter\n", project), true);
@@ -55,6 +55,9 @@ test("only a line whose own words name the input and the result can announce a f
   const vote = (line: number, more: object = {}) => ({ findings: [{ id: 1, line, input_words: "None", result_words: "rejected", worse: false, ...more }] });
   const lines = ["`None` is now rejected", "Faster"];
   assert.equal(announcedBy([vote(1), vote(1)], 1, lines), 1);
+  const long = ["fix: reject tables defined twice at parse time"];
+  const cutShort = (result_words: string) => announcedBy([1, 2].map(() => vote(1, { input_words: "tables", result_words })), 1, long);
+  assert.deepEqual([cutShort("reject ... at parse time"), cutShort("reject … later"), cutShort("...")], [1, 0, 0]);
   for (const votes of [[vote(1), vote(0)], [vote(1)], [vote(7), vote(7)], [], [vote(1), vote(1, { worse: true })], [vote(1), vote(1, { result_words: "" })], [vote(1), vote(1, { input_words: "empty text" })]]) assert.equal(announcedBy(votes, 1, lines), 0);
 });
 test("an error in place of another one proves no fix, and what stops working must be promised", () => {
@@ -165,4 +168,12 @@ test("a pull request that deletes a whole project is refused before anything is 
 test("pull request links", () => {
   assert.deepEqual(parsePullRequest("https://github.com/pytoolz/toolz/pull/12/files"), { owner: "pytoolz", repo: "toolz", number: 12 });
   for (const bad of ["/home/me/repo", "https://github.com/a/b", "https://evil.com/github.com/a/b/pull/1", "https://github.com/a/../pull/1"]) assert.equal(parsePullRequest(bad), undefined, bad);
+});
+
+test("trials that didn't work go back in handfuls, the ones without any result first", () => {
+  const trials = [1, 2, 3, 4, 5].map((id) => ({ id, name: `t${id}`, code: `code${id}` }));
+  const reports = trials.map(({ id }) => ({ trial: id, given: 1, marks: id === 2 ? "..." : "", differences: [], reached: [], ...(id === 1 ? {} : { problem: `reason ${id}` }) }));
+  const texts = describeBroken(trials, reports);
+  assert.deepEqual(texts.map((text) => [...text.matchAll(/^### (t\d)/gm)].map((match) => match[1])), [["t3", "t4", "t5"], ["t2"]]);
+  assert.match(texts[0], /What went wrong: reason 3\n```python\ncode3\n```/);
 });

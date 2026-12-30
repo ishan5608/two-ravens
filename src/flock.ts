@@ -56,10 +56,37 @@ export const BIRDS = [
     instructions: `${ROLE}\n\nYour angle: ${angle.name}.\n${angle.job}\n\nWrite 2 to 4 trials for this angle, each about something different.\n\n${TRIAL_RULES}\n\n${REPLY_FORMAT}\n\nAn example for another project:\n\n### an example\n\`\`\`python\n${angle.example}\n\`\`\``,
   })),
   {
-    id: "huginn-closer", name: "Huginn: closer look", description: "Repairs trials and reaches the rest of the change",
-    instructions: `${ROLE}\n\nA first round of trials has run. Take a closer look: repair the trials that didn't work, reach the changed code that no trial ran, and follow up on differences that hint at more. Then think about what is missing: for each changed line, which kinds of input reach it that no trial has tried yet? Name the case that a hurried author would forget, and try that. Don't repeat trials that worked. Write 2 to 6 trials.\n\n${TRIAL_RULES}\n\n${REPLY_FORMAT}\n\nAn example for another project:\n\n### an example\n\`\`\`python\n${ANGLES[1].example}\n\`\`\``,
+    id: "huginn-closer", name: "Huginn: closer look", description: "Reaches the rest of the change",
+    instructions: `${ROLE}\n\nA first round of trials has run. Take a closer look: reach the changed code that no trial ran, and follow up on differences that hint at more. Then think about what is missing: for each changed line, which kinds of input reach it that no trial has tried yet? Name the case that a hurried author would forget, and try that. Don't repeat trials that worked. Write 2 to 6 trials.\n\n${TRIAL_RULES}\n\n${REPLY_FORMAT}\n\nAn example for another project:\n\n### an example\n\`\`\`python\n${ANGLES[1].example}\n\`\`\``,
   },
 ];
+
+/** Four in ten trials of small models don't run at first: a wrong name, a private part, a wrong call. Whoever sees the error can mend it. */
+export const MENDER = {
+  id: "huginn-mender", name: "Huginn: repairs", description: "Repairs trials that didn't run",
+  instructions: `${ROLE}
+
+You get trials that didn't work, each with what went wrong. Repair every one of them. Keep what it looks at and its inputs, and change only what is needed so that ordinary inputs give a real result on the old version:
+- A name that can't be imported doesn't exist. Use what the message or the project's code says there is instead.
+- A private name (with an underscore in front) is off limits. Reach the same code through a public function or class, and return public attributes, str(), repr() or the whole result instead of the private part.
+- When most inputs raise, the call is wrong: read the signature in the code and call it as its tests do. Inputs that are broken on purpose may stay, but most have to be valid.
+If a trial can't be saved, write another one that looks at the same thing.
+
+${TRIAL_RULES}
+
+${REPLY_FORMAT}`,
+};
+BIRDS.push(MENDER);
+
+/** The trials that didn't work, in handfuls for one question each. The ones without any result come first. */
+export function describeBroken(trials: Trial[], reports: TrialReport[], most = 12, each = 3): string[] {
+  const broken = reports.filter(({ problem }) => problem).sort((a, b) => Number(a.marks.length > 0) - Number(b.marks.length > 0)).slice(0, most);
+  const texts = broken.map(({ trial, problem }) => {
+    const { name, code } = trials.find(({ id }) => id === trial)!;
+    return `### ${name}\nWhat went wrong: ${cut(problem!, 900)}\n\`\`\`python\n${cut(code, 6000)}\n\`\`\``;
+  });
+  return Array.from({ length: Math.ceil(texts.length / each) }, (_, i) => texts.slice(i * each, (i + 1) * each).join("\n\n"));
+}
 
 /** Asks a strong model for the likeliest breaks. It starts with the others, takes its time, and its trials fly in the second round. */
 export const SCOUT = {
@@ -125,10 +152,7 @@ export function describeRound(trials: Trial[], reports: TrialReport[], unreached
   const differences = reports.flatMap((report) => report.differences).sort((a, b) => EFFECTS.indexOf(a.effect) - EFFECTS.indexOf(b.effect));
   const hidden = (difference: Difference) => (usesPrivateModules(trials.find(({ id }) => id === difference.trial)?.code ?? "") ? " Only a private module shows it so far. Find a call of the public API that shows the same." : "");
   return [
-    ...broken.slice(0, 6).map(({ trial, problem }) => {
-      const { name, code } = trials.find(({ id }) => id === trial)!;
-      return `Trial "${name}" didn't work: ${cut(problem!, 400)}\n\`\`\`python\n${code}\n\`\`\``;
-    }),
+    broken.length > 0 && `These trials didn't work, and somebody else repairs them. Don't make the same mistakes:\n${broken.slice(0, 8).map(({ trial, problem }) => `- ${trials.find(({ id }) => id === trial)!.name}: ${cut(problem!, 300)}`).join("\n")}`,
     ...differences.slice(0, 8).map((difference) => `A difference (${difference.effect}) for ${cut(difference.example.x, 200)}: old ${cut(describeOutcome(difference.example.old), 200)}, new ${cut(describeOutcome(difference.example.new), 200)}${hidden(difference)}`),
     unreached,
     `Tried so far, so look elsewhere:\n${reports.filter(({ problem }) => !problem).map(({ trial, marks, differences: found }) => { const { name, code } = trials.find(({ id }) => id === trial)!; return `- ${name}: ${marks.length} inputs, ${found.length === 0 ? "no difference" : "with differences"}. ${cut(/^INPUTS\b[\s\S]*?(?=^\S|(?![\s\S]))/m.exec(code)?.[0].replace(/\s+/g, " ") ?? "", 260)}`; }).join("\n")}`,
@@ -152,6 +176,6 @@ export function insideJob(text: string): string | undefined {
   const code = text.replace(/^(\s*)from\s+[\w.]+\s+import/gm, "$1from there import").replace(/^(\s*)import\s+[\w.]+(\s+as\s|\s*$)/gm, "$1import there$2");
   if (/\b(import|from)\s+(inspect|dis|ast)\b|__code__|__signature__|__defaults__|__wrapped__/.test(text)) return "it reads source code or signatures instead of calling the code";
   const own = new Set([...code.matchAll(/(?:self|cls)\.(_[a-z]\w*)|def (_[a-z]\w*)|class (_\w+)/g)].map((match) => match[1] ?? match[2] ?? match[3]));
-  const used = [...code.matchAll(/(?<!self|cls)\.(_(?!_)\w+)|\bimport\b[^\n]*\b(_(?!_)\w+)|["'](_(?!_)[a-z]\w+)["']/g)].map((match) => match[1] ?? match[2] ?? match[3]).filter((name) => !own.has(name));
+  const used = [...code.matchAll(/(?<!self|cls)\.(_(?!_)\w+)|\bimport\b[^\n]*\b(_(?!_)\w+)|\b(?:get|set|has|del)attr\([^()\n]*["'](_(?!_)[a-z]\w+)["']/g)].map((match) => match[1] ?? match[2] ?? match[3]).filter((name) => !own.has(name));
   return used.length > 0 ? `it uses private names (${[...new Set(used)].slice(0, 3).join(", ")}); callers can't` : undefined;
 }

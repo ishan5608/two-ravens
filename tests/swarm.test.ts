@@ -113,6 +113,12 @@ test("a trial can't swap parts of the library, but it may set options and pass i
   for (const line of ["shapes.size = len", "setattr(shapes, 'Box', dict)", "patch('shapes.size', len).start()", "patch.object(shapes, 'size').start()"]) assert.match((await fly(`import shapes\nfrom unittest.mock import patch${run}${line}\n    return 1\n`, 0)).problem ?? "", /it replaces/, line);
   for (const line of ["shapes.limit = 3", "patch('os.path.sep', '/').start()", "box = shapes.Box('a'); box.show = len"]) assert.equal((await fly(`import shapes\nfrom unittest.mock import patch${run}${line}\n    return 1\n`, 0)).problem, undefined, line);
 });
+test("a forgotten import is added, and a wrong name gets the right ones to choose from", async () => {
+  const good = await fly("from shapes import double\nINPUTS = list(itertools.product([1, 2], [3]))\ndef run(x):\n    return double(*x), json.dumps(x)\n", 0);
+  assert.deepEqual([good.problem, good.flights.length], [undefined, 2]);
+  assert.match(good.code!, /^import itertools, json\n/);
+  assert.match((await fly("from shapes import dubble\nINPUTS = [1]\ndef run(x):\n    return dubble(x)\n")).problem!, /cannot import name 'dubble'.* offers: .*\bdouble\b/);
+});
 test("a trial that doesn't load says why", async () => {
   assert.match((await fly("from shapes import nothing\nINPUTS = [1]\ndef run(x):\n    return x\n")).problem!, /ImportError/);
 });

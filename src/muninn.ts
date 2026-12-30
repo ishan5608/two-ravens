@@ -218,7 +218,8 @@ export function announcedBy(votes: Announced[], id: number, lines: string[], fli
     const { line = 0, input_words = "", result_words = "", worse = true } = findings.find((one) => one.id === id) ?? {};
     const text = lines[line - 1] ?? "";
     // Both have to be the line's own words. A model that has to copy them can't wave a change through by its topic.
-    const says = (words: string) => plain(words) !== "" && plain(text).includes(plain(words));
+    // Three dots stand for words left out: then every piece has to be there.
+    const says = (words: string) => { const pieces = words.split(/\.{3}|…/).map(plain).filter(Boolean); return pieces.length > 0 && pieces.every((piece) => plain(text).includes(piece)); };
     return !worse && says(input_words) && says(result_words) && (!flight || canPromise(text, flight)) ? line : 0;
   });
   if (named.length < 2 || named.some((line) => !lines[line - 1])) return 0;
