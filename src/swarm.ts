@@ -53,7 +53,9 @@ const rounded = (text = "") => text.replace(/-?\d+\.\d+(?:e[+-]?\d+)?/gi, (numbe
 const LAZY = /\b(generator|filterfalse|filter|map|zip|zip_longest|enumerate|reversed|chain|islice|starmap|takewhile|dropwhile|compress|accumulate|product|permutations|combinations|cycle|repeat|count|groupby|_grouper|_tee|list_iterator|tuple_iterator|dict_keyiterator|range_iterator|str_iterator|str_ascii_iterator|set_iterator|list_reverseiterator|callable_iterator)\b/g;
 
 /** How two results differ: is something gone, new, in another order, or the same content in another form? */
-export function valueEffect(old = "", now = ""): Effect {
+export function valueEffect(before_ = "", after_ = ""): Effect {
+  // The same text as another kind of str is the same content. The name of our own test class isn't part of anybody's result.
+  const [old, now] = [before_, after_].map((text) => text.replace(/\b(?:TextSubclass|ShownText)\(('(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*")\)/g, "$1"));
   const pieces = (text: string) => text.match(/[\p{L}\p{N}_]+/gu) ?? [];
   const [before, after] = [pieces(old), pieces(now)];
   if (before.join("") === after.join("")) return "shape";

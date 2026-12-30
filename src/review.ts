@@ -180,6 +180,7 @@ export async function runReview(folder: ReviewFolder, options: ReviewOptions): P
       };
     }
     steps["muninn-promises"] = async (run) => {
+      sendScout().catch(() => {});
       const text = `# What the pull request says, line by line\n${lines.map((line, i) => `${i + 1}. ${line}`).join("\n")}`;
       const read = await folder.once<Reading>("muninn-reads", () => ravens.ask("muninn-reads", `${diffText}\n\n${text}`, readingSchema, under(run)));
       const claims = claimsOf(read, lines);
@@ -202,16 +203,19 @@ export async function runReview(folder: ReviewFolder, options: ReviewOptions): P
       return { trials: flight.trials.length, inputs: flight.reports.reduce((sum, { marks }) => sum + marks.length, 0) };
     };
     // The strong models have few free requests and are often busy. Without them the review goes on, one view poorer.
-    steps["huginn-scout"] = async (run) => {
-      const { trials } = await folder.once("huginn-scout", async () => {
-        const paid = scoutSettings();
-        return { trials: await (paid ? scout(material, paid) : askTrials("huginn-scout", material, under(run))).catch((error: unknown) => {
-          say(`Nobody was free to look for the likeliest breaks: ${cut(error instanceof Error ? error.message : String(error), 160)}`);
-          return [];
-        }) };
-      });
-      return { trials: trials.length };
-    };
+    // The workflow goes on in rounds, and a round waits for its slowest step. So this search starts with the first round, outside
+    // of it, and its own step only collects the result. It never fails, and a killed one is started again.
+    let scouting: Promise<{ trials: { name: string; code: string }[] }> | undefined;
+    const sendScout = () => (scouting ??= folder.once("huginn-scout", async () => {
+      const paid = scoutSettings();
+      let clock: NodeJS.Timeout | undefined;
+      const late = new Promise<never>((_, reject) => { clock = setTimeout(() => reject(new Error("no answer within four minutes")), 240_000); });
+      return { trials: await Promise.race([paid ? scout(material, paid) : askTrials("huginn-scout", material, trace), late]).finally(() => clearTimeout(clock)).catch((error: unknown) => {
+        say(`Nobody was free to look for the likeliest breaks: ${cut(error instanceof Error ? error.message : String(error), 160)}`);
+        return [];
+      }) };
+    }));
+    steps["huginn-scout"] = async () => ({ trials: (await sendScout()).trials.length });
     steps["huginn-closer"] = async (run) => {
       const closer = await folder.once("huginn-closer", async () => {
         const { trials, reports } = have<Flight>("flight");
@@ -383,8 +387,8 @@ export async function runReview(folder: ReviewFolder, options: ReviewOptions): P
 
     // ---------- the workflow ----------
     const first = [...ANGLES.map(({ id }) => `huginn-${id}`), "muninn-promises"];
-    const chain = ["flight", "huginn-closer", "second-flight", "settle", "muninn-fit", "evidence", "muninn-judge", "report"];
-    const names = [...first, "huginn-scout", ...chain];
+    const chain = ["flight", "huginn-closer", "huginn-scout", "second-flight", "settle", "muninn-fit", "evidence", "muninn-judge", "report"];
+    const names = [...first, ...chain];
     const tools = new ToolRegistry();
     for (const [name, execute] of Object.entries(steps)) tools.register(tool({ name: `ravens_${name.replaceAll("-", "_")}`, description: `Review step: ${name}`, inputSchema: { review: "string" }, annotations: { idempotent: true }, execute: async (_input: unknown, run: ToolExecutionContext) => (await execute(run)) as never }));
     const node = (name: string) => toolStep(name, `ravens_${name.replaceAll("-", "_")}`, { arguments: { review: "{{input.review}}" } });
@@ -393,7 +397,6 @@ export async function runReview(folder: ReviewFolder, options: ReviewOptions): P
       steps: [inputStep(), ...names.map(node), waitStep("maintainer", { resumeKey: "maintainer", reason: "The maintainer decides what is posted." }), node("comment"), outputStep("final", { inputFrom: "nodes.comment.content" })],
       edges: [
         ...first.flatMap((name) => [workflowEdge("input", name), workflowEdge(name, "flight")]),
-        workflowEdge("input", "huginn-scout"), workflowEdge("huginn-scout", "second-flight"),
         ...chain.slice(1).map((name, i) => workflowEdge(chain[i], name)),
         workflowEdge("report", "maintainer"), workflowEdge("maintainer", "comment"), workflowEdge("comment", "final"),
       ],

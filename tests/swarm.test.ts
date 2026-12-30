@@ -128,6 +128,8 @@ test("names what happened to a caller", () => {
     [{ kind: "raised", type: "KeyError", text: "a" }, { kind: "raised", type: "KeyError", text: "b" }, "message"],
     [returned("['a', 'b', 'b']"), returned("['a', 'b']"), "loses"],
     [returned("('file', '.tarfile', '.tar')"), returned("('filefile', '.tar')"), "loses"],
+    [returned("{'max': TextSubclass('1.0.0')}"), returned("{'max': '1.0.0'}"), "shape"],
+    [returned("[TextSubclass('a b'), 'c']"), returned("['a']"), "loses"],
     [returned("('a.b', 'c')"), returned("('a', 'b.c')"), "shape"],
     [returned("12"), returned("1"), "value"],
     [returned("['a']"), returned("['a', 'b']"), "adds"],
