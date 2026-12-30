@@ -411,6 +411,35 @@ def tidy(code):
     return ast.unparse(ast.fix_missing_locations(new)) if tree.changed else None
 
 
+def replaced_part(code, namespace):
+    """The function, class or module of the library that a trial swaps for its own. No caller does that. Setting an option is fine."""
+    ours = lambda thing: str(getattr(sys.modules.get(thing.__name__ if isinstance(thing, types.ModuleType) else getattr(thing, "__module__", "")), "__file__", None) or "").startswith("/repo/")
+
+    def resolve(node):
+        if isinstance(node, ast.Name):
+            return namespace.get(node.id)
+        return getattr(resolve(node.value), node.attr, None) if isinstance(node, ast.Attribute) else None
+
+    def taken(owner, name):
+        return isinstance(owner, (types.ModuleType, type)) and ours(owner) and isinstance(getattr(owner, name, None), (types.ModuleType, type, types.FunctionType, types.BuiltinFunctionType))
+
+    for node in ast.walk(ast.parse(code)):
+        targets = node.targets if isinstance(node, ast.Assign) else []
+        for target in targets:
+            if isinstance(target, ast.Attribute) and taken(resolve(target.value), target.attr):
+                return ast.unparse(target)
+        if isinstance(node, ast.Call) and len(node.args) >= 1:
+            name = node.func.attr if isinstance(node.func, ast.Attribute) else getattr(node.func, "id", "")
+            words = [item.value if isinstance(item, ast.Constant) else None for item in node.args]
+            if (name == "setattr" or (name == "object" and "patch" in ast.unparse(node.func))) and len(words) > 1 and isinstance(words[1], str) and taken(resolve(node.args[0]), words[1]):
+                return f"{ast.unparse(node.args[0])}.{words[1]}"
+            if name == "patch" and isinstance(words[0], str) and "." in words[0]:
+                owner, _, part = words[0].rpartition(".")
+                if owner in sys.modules and taken(sys.modules[owner], part):
+                    return words[0]
+    return None
+
+
 def tracer(places, reached):
     """Notes which changed places run inside functions. Import-time code doesn't count: every trial runs that."""
     def note(filename, first, last):
@@ -576,6 +605,9 @@ def trial(job, spec, emit):
         exec(compile(code or spec["code"], "trial.py", "exec"), namespace)
         run, given = namespace["run"], namespace["INPUTS"]
         given = list(given() if callable(given) else given)[:300]
+        part = replaced_part(spec["code"], namespace)
+        if part:
+            raise PermissionError(f"it replaces {part}, a part of the library, and no caller does that. Pass such things in through the public API, or leave them out")
     except BaseException as error:
         emit({"trial": spec["id"], "load": {"kind": "load-error", "type": type(error).__name__, "text": clean(str(error))}})
         return

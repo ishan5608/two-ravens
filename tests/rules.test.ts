@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { insideJob, readTrials, usesInnerParts, usesPrivateModules } from "../src/flock.ts";
+import { insideJob, ofTheChange, readTrials, reduce, usesInnerParts, usesPrivateModules } from "../src/flock.ts";
 import { parsePullRequest } from "../src/github.ts";
-import { announcedBy, countVotes, keepsIn, linesOf, namesOnly, ownWords, claimsOf, readClaimTrials, type Claim, type Fits, type Judged } from "../src/muninn.ts";
+import { announcedBy, canPromise, countVotes, keepsIn, linesOf, namesOnly, ownWords, claimsOf, readClaimTrials, type Claim, type Fits, type Judged } from "../src/muninn.ts";
 import { headlineOf, markdown, type Evidence, type PromiseResult, type Report, type Surprise } from "../src/report.ts";
-import { assign, plainTitle, sort, type Finding } from "../src/review.ts";
+import { assign, droppedImports, isAboutImport, plainTitle, sort, type Finding } from "../src/review.ts";
 import { isRepaired, scoreOf } from "../src/score.ts";
 import type { Difference, Effect, Flight } from "../src/swarm.ts";
 
@@ -51,11 +51,40 @@ test("a promise needs a majority of the votes for each input", () => {
   assert.deepEqual(countVotes([vote(1, 1, 1), vote(1, 0, 2), vote(1, 0, 0)], differences, [claim(1), claim(2, "keeps")]), [[1, 0, 0]]);
   assert.deepEqual(countVotes([], differences, [claim(1)]), [[0, 0, 0]]);
 });
-test("only a line that every vote finds can announce a finding", () => {
-  const vote = (line: number) => ({ findings: [{ id: 1, line, because: "" }] });
-  const lines = ["Reject None", "Faster"];
+test("only a line whose own words name the input and the result can announce a finding", () => {
+  const vote = (line: number, more: object = {}) => ({ findings: [{ id: 1, line, input_words: "None", result_words: "rejected", worse: false, ...more }] });
+  const lines = ["`None` is now rejected", "Faster"];
   assert.equal(announcedBy([vote(1), vote(1)], 1, lines), 1);
-  assert.deepEqual([[vote(1), vote(0)], [vote(1)], [vote(7), vote(7)], []].map((votes) => announcedBy(votes, 1, lines)), [0, 0, 0, 0]);
+  for (const votes of [[vote(1), vote(0)], [vote(1)], [vote(7), vote(7)], [], [vote(1), vote(1, { worse: true })], [vote(1), vote(1, { result_words: "" })], [vote(1), vote(1, { input_words: "empty text" })]]) assert.equal(announcedBy(votes, 1, lines), 0);
+});
+test("an error in place of another one proves no fix, and what stops working must be promised", () => {
+  const raised = (type: string) => ({ kind: "raised" as const, type, text: "" });
+  const fine = { kind: "returned" as const, text: "1" };
+  assert.equal(canPromise("Fix the checker for nested spaces", { old: raised("AssertionError"), new: raised("AttributeError") }), false);
+  assert.equal(canPromise("Raise ParseError for duplicate keys", { old: raised("KeyError"), new: raised("ParseError") }), true);
+  assert.equal(canPromise("Duplicate keys are now rejected", { old: raised("KeyError"), new: raised("ParseError") }), true);
+  assert.equal(canPromise("Fix the checker for nested spaces", { old: raised("AssertionError"), new: fine }), true);
+  assert.equal(canPromise("Faster and nicer paths", { old: fine, new: raised("ValueError") }), false);
+  assert.equal(canPromise("Backslashes are rejected", { old: fine, new: raised("ValueError") }), true);
+  assert.equal(canPromise("Backslashes are rejected", { old: fine, new: { kind: "timeout" } }), false);
+});
+test("a failure that the old version had too isn't the change's doing", () => {
+  const raised = (type: string, text: string) => ({ kind: "raised" as const, type, text });
+  const one = (old: Flight["old"], now: Flight["new"], index: number): Flight => ({ index, origin: "given", x: `${index}`, plain: true, old, new: now, places: [0] });
+  const broken = raised("ValidationError", "field 'a' missing in 12");
+  const report = (flights: Flight[]) => reduce({ trial: 1, given: flights.length, flights });
+  const further = one(raised("TypeError", "no such argument"), raised("ValidationError", "field 'b' missing in 7"), 1);
+  assert.equal(ofTheChange([report([one(broken, broken, 0), further])]).length, 0);
+  assert.equal(ofTheChange([report([further])]).length, 1);
+  // Something that worked is never excused by it.
+  assert.equal(ofTheChange([report([one(broken, broken, 0), one({ kind: "returned", text: "1" }, broken, 1)])]).length, 1);
+});
+test("a name that a module only imported for itself is no loss for callers", () => {
+  const diff = "diff --git a/lib/core.py b/lib/core.py\n--- a/lib/core.py\n+++ b/lib/core.py\n@@ -1,4 +1,2 @@\n-from typing import List, Dict as D\n-import os\n+import os\n-LIMIT = 3\ndiff --git a/lib/__init__.py b/lib/__init__.py\n--- a/lib/__init__.py\n+++ b/lib/__init__.py\n@@ -1 +0,0 @@\n-from json import loads\n";
+  assert.deepEqual(droppedImports(diff), ["List", "D"]);
+  assert.equal(isAboutImport(["List"], "x", "1", "raised AttributeError: module 'lib.core' has no attribute 'List'"), true);
+  assert.equal(isAboutImport(["List"], "print(hasattr(core, 'List'))", "True", "False"), true);
+  assert.equal(isAboutImport(["List"], "x", "1", "raised AttributeError: module 'lib.core' has no attribute 'LIMIT'"), false);
 });
 test("an announced finding stays in the list of small ones, and hides nothing", () => {
   const findings = [finding(1, "breaks", "same error"), finding(2, "breaks", "same error"), finding(3)];

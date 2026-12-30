@@ -10,7 +10,7 @@ import { isUsedUp } from "./errors.ts";
 import { Comparison } from "./comparison.ts";
 import { describeContext, readContext, type Context } from "./context.ts";
 import { docker, type Environment } from "./environment.ts";
-import { LETTERS, describeOutcome, describeRound, describeUnreached, insideJob, readTrials, reduce, usesInnerParts, usesPrivateModules, type TrialReport } from "./flock.ts";
+import { ofTheChange, LETTERS, describeOutcome, describeRound, describeUnreached, insideJob, readTrials, reduce, usesInnerParts, usesPrivateModules, type TrialReport } from "./flock.ts";
 import { countVotes, describeClaims, announcedBy, announcedSchema, claimsOf, describeInputs, fitSchema, judgeSchema, linesOf, namesOnly, ownWords, readClaimTrials, readingSchema, type Judged, type Promises, type Reading } from "./muninn.ts";
 import { Ravens, type TraceParent } from "./ravens.ts";
 import { headlineOf, markdown, type Evidence, type PromiseResult, type Report, type Surprise, type Wording } from "./report.ts";
@@ -213,7 +213,7 @@ export async function runReview(folder: ReviewFolder, options: ReviewOptions): P
     steps.settle = async () => {
       const settled = await folder.once<Difference[]>("settle", async () => {
         const { trials, reports } = flights();
-        const picked = pick(reports.flatMap(({ differences }) => differences));
+        const picked = pick(ofTheChange(reports));
         const confirmed = await swarm.confirm(trials, picked);
         folder.emit("confirmed", { of: picked.length, confirmed: confirmed.length });
         const small = await swarm.shrink(trials, confirmed);
@@ -246,6 +246,7 @@ export async function runReview(folder: ReviewFolder, options: ReviewOptions): P
         const { kept, findings } = assign(have<Difference[]>("settle"), have<number[][]>("muninn-fit"));
         const all = [...kept.map(({ difference }) => difference), ...findings.map(({ difference }) => difference)];
         const scripts = await swarm.scripts(trials, all);
+        const dropped = droppedImports(comparison.diff);
         const evidenceOf = (difference: Difference, also: string[]): Evidence => {
           const { effect, count, example } = difference;
           const short = scripts.get(difference);
@@ -256,7 +257,7 @@ export async function runReview(folder: ReviewFolder, options: ReviewOptions): P
         };
         return {
           kept: kept.map(({ claim, difference, also }) => ({ claim, difference, evidence: evidenceOf(difference, also) })),
-          findings: findings.map(({ difference, also }, i) => ({ id: i + 1, plain: plainTitle(difference), inner: isInner(difference), hidden: usesPrivateModules(flights().trials.find(({ id }) => id === difference.trial)!.code), difference, evidence: evidenceOf(difference, also) })),
+          findings: findings.map(({ difference, also }, i) => ({ id: i + 1, plain: plainTitle(difference), inner: isInner(difference), difference, evidence: evidenceOf(difference, also) })).map((finding) => ({ ...finding, hidden: usesPrivateModules(flights().trials.find(({ id }) => id === finding.difference.trial)!.code) || isAboutImport(dropped, finding.evidence.script, finding.evidence.old, finding.evidence.new) })),
         };
       });
       folder.emit("evidence", { findings: findings.length });
@@ -272,7 +273,7 @@ export async function runReview(folder: ReviewFolder, options: ReviewOptions): P
         const votes = lines.length === 0 ? [] : await Promise.allSettled([1, 2].map(() => ravens.ask("muninn-heard", said, announcedSchema, under(run))));
         for (const vote of votes) if (vote.status === "rejected") goOnWith(undefined)(vote.reason);
         const cast = votes.flatMap((vote) => (vote.status === "fulfilled" ? [vote.value] : []));
-        const heard = findings.flatMap(({ id }) => { const line = announcedBy(cast, id, lines); return line > 0 ? [{ id, quote: lines[line - 1] }] : []; });
+        const heard = findings.flatMap(({ id, difference }) => { const line = announcedBy(cast, id, lines, difference.example); return line > 0 ? [{ id, quote: lines[line - 1] }] : []; });
         const { findings: verdicts } = await ravens.ask("muninn-judge", `${pullText}\n\n${cut(describeContext({ ...context, tests: [], imports: {} }), 12_000)}${decisions}\n\n# Findings\n${list.join("\n\n")}`, judgeSchema, under(run));
         return { findings: verdicts, heard };
       });
@@ -313,7 +314,7 @@ export async function runReview(folder: ReviewFolder, options: ReviewOptions): P
         const unreached = comparison.places.filter((_, index) => !reached.has(index)).map((place) => `${place.path}:${place.new[1] > 0 ? place.new[0] : `${place.old[0]} (removed)`}`);
         const inputs = reports.reduce((sum, { marks }) => sum + marks.length, 0);
         const settled = have<Difference[]>("settle");
-        const skipped = Math.max(0, kindsOf(reports.flatMap((one) => one.differences)).size - pickedKinds(reports));
+        const skipped = Math.max(0, kindsOf(ofTheChange(reports)).size - pickedKinds(reports));
         return {
           title: start.title, ...(start.pull ? { pull: start.pull } : {}), baseSha: start.baseSha, headSha: start.headSha,
           ...headlineOf(promises, surprises, inputs, unreached.length + skipped), promises, surprises,
@@ -407,7 +408,16 @@ function failureOf(output: unknown): string {
 const describeBroken = ({ broken }: Environment) => (Object.keys(broken).length === 0 ? "" : `\n\n# Importing these fails. Leave them out, or remove the cause in the trial first, for example by setting an environment variable\n${Object.entries(broken).map(([name, why]) => `${name}: ${why}`).join("\n")}`);
 
 /** How many kinds of difference got a place among the ones that were looked at. */
-const pickedKinds = (reports: TrialReport[]) => kindsOf(pick(reports.flatMap((one) => one.differences))).size;
+const pickedKinds = (reports: TrialReport[]) => kindsOf(pick(ofTheChange(reports))).size;
+
+/** Names that a changed module imported for itself and doesn't any more, such as List from typing. A package's __init__.py offers what it imports. */
+export function droppedImports(diff: string): string[] {
+  const names = (sign: string, text: string) => new Set([...text.matchAll(new RegExp(`^\\${sign}\\s*(?:from\\s+(?!\\.)[\\w.]+\\s+)?import\\s+([^#\\n(]+)`, "gm"))].flatMap((match) => match[1].split(",").map((name) => name.trim().split(/\s+as\s+/).at(-1)!.split(".")[0]).filter(Boolean)));
+  return diff.split(/^(?=diff --git )/m).filter((part) => !/^\+\+\+ .*__init__\.py/m.test(part)).flatMap((part) => { const now = names("+", part); return [...names("-", part)].filter((name) => !now.has(name)); });
+}
+/** Whether a finding is only about such a name being gone. */
+export const isAboutImport = (names: string[], script: string, old: string, now: string): boolean =>
+  names.some((name) => new RegExp(`(?:module '[\\w.]+' has no attribute|cannot import name) '${name}'`).test(now) || (/\bhasattr\(/.test(script) && new RegExp(`['"]${name}['"]`).test(script) && /True/.test(old) && /False/.test(now)));
 
 export interface Finding { id: number; /** A title that code wrote. */ plain: string; inner: boolean; /** Seen only through a private module, so no caller can meet it. */ hidden?: boolean; evidence: Evidence; difference: Difference }
 /** A finding that a line of the text announces after all. It's listed with the small ones and never dropped. */

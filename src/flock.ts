@@ -73,8 +73,22 @@ export interface TrialReport {
   order?: number[];
   differences: Difference[];
   reached: number[];
+  /** Errors that the old version raised for some input. */
+  oldErrors?: string[];
   /** Why the trial is no use as it is. */
   problem?: string;
+}
+
+/** An error without the values it names. */
+export const errorOf = ({ type, text = "" }: Outcome): string => `${type}: ${text.replace(/'[^']*'|"[^"]*"|\d+|0x\w+/g, "_").replace(/\s+/g, " ").slice(0, 160)}`;
+
+/**
+ * The differences worth a look. When the new version ends in an error that the old one raises for other inputs, the input
+ * only got further, to a failure that was there before: often a package that doesn't fit, and never the change's doing.
+ */
+export function ofTheChange(reports: TrialReport[]): Difference[] {
+  const before = new Set(reports.flatMap(({ oldErrors = [] }) => oldErrors));
+  return reports.flatMap(({ differences }) => differences).filter(({ effect, example }) => effect !== "error type" || !before.has(errorOf(example.new)));
 }
 
 export function reduce(result: TrialResult): TrialReport {
@@ -85,6 +99,7 @@ export function reduce(result: TrialResult): TrialReport {
     marks: result.flights.map(({ old, new: now }) => { const effect = effectOf(old, now); return effect ? LETTERS[effect] : "."; }).join(""),
     reached: [...new Set(result.flights.flatMap(({ places }) => places))].sort((a, b) => a - b),
     ...(result.flights.some(({ index }, i) => index !== i) ? { order: result.flights.map(({ index }) => index) } : {}),
+    oldErrors: [...new Set(result.flights.filter(({ old }) => old.kind === "raised").map(({ old }) => errorOf(old)))].slice(0, 60),
     ...(useless ? { problem: useless } : {}),
   };
 }

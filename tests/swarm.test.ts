@@ -108,6 +108,11 @@ test("knows which changed lines ran, also behind a private name", async () => {
   const report = reduce(await fly("from shapes import Box\nINPUTS = [' a ']\ndef run(x):\n    return Box(x).show()\n", 0));
   assert.deepEqual([report.reached.length, report.marks], [1, "s"]);
 });
+test("a trial can't swap parts of the library, but it may set options and pass its own things in", async () => {
+  const run = "\nINPUTS = [1]\ndef run(x):\n    ";
+  for (const line of ["shapes.size = len", "setattr(shapes, 'Box', dict)", "patch('shapes.size', len).start()", "patch.object(shapes, 'size').start()"]) assert.match((await fly(`import shapes\nfrom unittest.mock import patch${run}${line}\n    return 1\n`, 0)).problem ?? "", /it replaces/, line);
+  for (const line of ["shapes.limit = 3", "patch('os.path.sep', '/').start()", "box = shapes.Box('a'); box.show = len"]) assert.equal((await fly(`import shapes\nfrom unittest.mock import patch${run}${line}\n    return 1\n`, 0)).problem, undefined, line);
+});
 test("a trial that doesn't load says why", async () => {
   assert.match((await fly("from shapes import nothing\nINPUTS = [1]\ndef run(x):\n    return x\n")).problem!, /ImportError/);
 });
