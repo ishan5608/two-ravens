@@ -118,6 +118,8 @@ test("a forgotten import is added, and a wrong name gets the right ones to choos
   assert.deepEqual([good.problem, good.flights.length], [undefined, 2]);
   assert.match(good.code!, /^import itertools, json\n/);
   assert.match((await fly("from shapes import dubble\nINPUTS = [1]\ndef run(x):\n    return dubble(x)\n")).problem!, /cannot import name 'dubble'.* offers: .*\bdouble\b/);
+  const lost = await fly("import shapes\nINPUTS = ['a', 'b', 'c']\ndef run(x):\n    return shapes.Box(x).display()\n");
+  assert.match(reduce(lost).problem!, /most inputs raise.*'Box' object has no attribute 'display'.*Box offers: .*\bshow\b/);
 });
 test("a trial that doesn't load says why", async () => {
   assert.match((await fly("from shapes import nothing\nINPUTS = [1]\ndef run(x):\n    return x\n")).problem!, /ImportError/);
@@ -158,4 +160,8 @@ test("picks every kind of difference before a second one of the same kind", () =
   const mixed = pick([...better, ...many], 8, new Set([17]));
   assert.deepEqual([mixed.filter(({ effect }) => effect === "works now").length, mixed.filter(({ effect }) => effect === "value").length], [4, 4]);
   assert.ok(mixed.some(({ trial }) => trial === 17));
+  // Twenty kinds of failing in another way leave room for the one result that changed.
+  const errors = Array.from({ length: 20 }, (_, i) => make(60 + i, "error type", [i]));
+  const crowded = pick([...errors, make(90, "value", [50])]);
+  assert.deepEqual([crowded.length, crowded.some(({ trial }) => trial === 90)], [9, true]);
 });

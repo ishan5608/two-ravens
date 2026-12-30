@@ -134,7 +134,7 @@ export function ofTheChange(reports: TrialReport[]): Difference[] {
 
 export function reduce(result: TrialResult): TrialReport {
   const raised = result.flights.filter(({ origin, old }) => origin === "given" && old.kind === "raised");
-  const useless = result.problem ?? (raised.length > result.given * 0.8 ? `most inputs raise on the old version too, for example ${describeOutcome(raised[0].old)}` : undefined);
+  const useless = result.problem ?? (raised.length > result.given * 0.8 ? `most inputs raise on the old version too, for example ${describeOutcome(raised[0].old)}${result.hint ?? ""}` : undefined);
   return {
     trial: result.trial, given: result.given, differences: group(result),
     marks: result.flights.map(({ old, new: now }) => { const effect = effectOf(old, now); return effect ? LETTERS[effect] : "."; }).join(""),

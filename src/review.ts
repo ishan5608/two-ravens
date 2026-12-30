@@ -254,11 +254,14 @@ export async function runReview(folder: ReviewFolder, options: ReviewOptions): P
     steps.settle = async () => {
       const settled = await folder.once<Difference[]>("settle", async () => {
         const { trials, reports } = flights();
-        // The paid model's trials aim at the likeliest breaks, so their differences go first.
-        const picked = pick(ofTheChange(reports), undefined, new Set(trials.filter(({ name }) => name.includes("scout: ")).map(({ id }) => id)));
+        // The scout's trials aim at the likeliest breaks, and the ones made by code only do what the project's tests do. Their differences go first.
+        const picked = pick(ofTheChange(reports), undefined, new Set(trials.filter(({ name }) => /scout: |every setting of /.test(name)).map(({ id }) => id)));
         const confirmed = await swarm.confirm(trials, picked);
         folder.emit("confirmed", { of: picked.length, confirmed: confirmed.length });
-        const small = await swarm.shrink(trials, confirmed);
+        // A trial made by code is as small as it gets. Leaving out a part of it would only make a call that nobody writes.
+        const byCode = new Set(trials.filter(({ name }) => name.includes("every setting of ")).map(({ id }) => id));
+        const shrunk = await swarm.shrink(trials, confirmed.filter(({ trial }) => !byCode.has(trial)));
+        const small = confirmed.flatMap((one) => (byCode.has(one.trial) ? [one] : shrunk.splice(0, 1)));
         const known = new Set<string>();
         return small.filter(({ example: { x, old, new: now } }) => {
           const key = JSON.stringify([x, old, now]);

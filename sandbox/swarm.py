@@ -435,11 +435,15 @@ def tidy(code):
 
 def offers(error):
     """What there is instead of a name that can't be imported or read from a module of the library."""
-    module = sys.modules.get(getattr(error, "name", None) or "") if isinstance(error, ImportError) else getattr(error, "obj", None)
-    if not isinstance(module, types.ModuleType):
+    thing = sys.modules.get(getattr(error, "name", None) or "") if isinstance(error, ImportError) else getattr(error, "obj", None)
+    if isinstance(thing, types.ModuleType):
+        title = thing.__name__
+    elif thing is not None and type(thing).__module__ != "builtins":
+        title = (thing if isinstance(thing, type) else type(thing)).__name__
+    else:
         return ""
-    names = [name for name in dir(module) if not name.startswith("_")]
-    return f". {module.__name__} offers: {', '.join(names[:60])}" if names else ""
+    names = [name for name in dir(thing) if not name.startswith("_")]
+    return f". {title} offers: {', '.join(names[:60])}" if names else ""
 
 
 def replaced_part(code, namespace):
@@ -501,7 +505,7 @@ def attempt(run, item, places, home, folder, files=()):
         source_path = os.path.join(home, name)
         (shutil.copytree if os.path.isdir(source_path) else shutil.copy2)(source_path, os.path.join(folder, name))
     before, reached, out = safe_repr(item), set(), io.StringIO()
-    result = {}
+    result, hint = {}, ""
     sys.stdout = sys.stderr = out
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
@@ -511,6 +515,7 @@ def attempt(run, item, places, home, folder, files=()):
         except BaseException as error:
             sys.settrace(None)
             result = {"kind": "raised", "type": type(error).__name__, "text": clean(str(error))}
+            hint = offers(error) if isinstance(error, (AttributeError, ImportError)) else ""
         finally:
             sys.settrace(None)
     if out.getvalue():
@@ -520,7 +525,7 @@ def attempt(run, item, places, home, folder, files=()):
     after = safe_repr(item)
     if after != before and not is_iterator(item):
         result["argument"] = after
-    return result, sorted(reached)
+    return result, sorted(reached), clean(hint)
 
 
 def warm_up(run, item, home, files):
@@ -704,9 +709,9 @@ def trial(job, spec, emit):
         folder = os.path.join(home, f"input{index}")
         answer = forked(lambda: attempt(run, item, places, home, folder, files), spec.get("seconds", INPUT_SECONDS))
         shutil.rmtree(folder, ignore_errors=True)
-        outcome, reached = answer if isinstance(answer, list) else (answer, [])
+        outcome, reached, hint = answer if isinstance(answer, list) else (answer, [], "")
         took = time.monotonic() - started
-        emit({"trial": spec["id"], "input": index, "origin": origin, "x": text, "plain": plain is not None, **({"looks": looks} if looks else {}), "outcome": outcome, "places": reached, "ms": round(took * 1000)})
+        emit({"trial": spec["id"], "input": index, "origin": origin, "x": text, "plain": plain is not None, **({"looks": looks} if looks else {}), "outcome": outcome, "places": reached, "ms": round(took * 1000), **({"hint": hint} if hint else {})})
         if not warm and took > SLOW and outcome["kind"] == "returned" and len(inputs) > 5:
             # Some libraries build large tables when they are first used. Done once here, every later input starts with them.
             warm = True

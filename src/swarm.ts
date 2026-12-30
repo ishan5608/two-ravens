@@ -40,7 +40,7 @@ export interface Flight {
   new: Outcome;
   places: number[];
 }
-export interface TrialResult { trial: number; given: number; flights: Flight[]; /** The code that really ran, when it had to be changed so that errors get out. */ code?: string; /** Why the trial couldn't run. */ problem?: string }
+export interface TrialResult { trial: number; given: number; flights: Flight[]; /** The code that really ran, when it had to be changed so that errors get out. */ code?: string; /** What there is instead of a name it got wrong. */ hint?: string; /** Why the trial couldn't run. */ problem?: string }
 
 /** What a difference means for a caller, the worst first. */
 export const EFFECTS = ["breaks", "hangs", "loses", "value", "adds", "order", "shape", "side effect", "error type", "works now", "rounding", "message"] as const;
@@ -137,6 +137,8 @@ export function group(result: TrialResult): Difference[] {
 /** How many examples of one kind get a closer look. What got worse for a caller hides more than one story, what got better rarely does. */
 const PLACES: Record<Effect, number> = { breaks: 6, hangs: 3, loses: 6, value: 6, adds: 3, order: 3, shape: 2, "side effect": 3, "error type": 2, "works now": 2, rounding: 1, message: 1 };
 
+const MILD: ReadonlySet<Effect> = new Set(["error type", "works now", "shape", "rounding", "message"]);
+
 /**
  * The differences worth a closer look, at most `limit`. Many trials show the same thing, so they take turns: one from
  * every kind first, then a second example of each, from another trial if possible. The worst kinds choose first, and
@@ -148,10 +150,16 @@ export function pick(differences: Difference[], limit = 18, first: ReadonlySet<n
     const one = [...new Map([...sorted].reverse().map((difference) => [difference.trial, difference])).values()].reverse();
     return [...one, ...sorted.filter((difference) => !one.includes(difference))].slice(0, PLACES[list[0].effect]);
   }).sort((a, b) => EFFECTS.indexOf(a[0].effect) - EFFECTS.indexOf(b[0].effect));
-  const picked: Difference[] = [];
-  for (let turn = 0; picked.length < limit && lines.some((line) => line.length > turn); turn++) {
-    for (const line of lines) if (line[turn] && picked.length < limit) picked.push(line[turn]);
-  }
+  const take = (from: Difference[][], most: number) => {
+    const taken: Difference[] = [];
+    for (let turn = 0; taken.length < most && from.some((line) => line.length > turn); turn++) {
+      for (const line of from) if (line[turn] && taken.length < most) taken.push(line[turn]);
+    }
+    return taken;
+  };
+  // One error in place of another comes in dozens of kinds. They must not crowd out a result that worked and changed.
+  const loud = take(lines.filter(([{ effect }]) => !MILD.has(effect)), limit - Math.min(4, lines.filter(([{ effect }]) => MILD.has(effect)).flat().length));
+  const picked = [...loud, ...take(lines.filter(([{ effect }]) => MILD.has(effect)), Math.min(8, limit - loud.length))];
   return picked.sort((a, b) => EFFECTS.indexOf(a.effect) - EFFECTS.indexOf(b.effect));
 }
 
@@ -272,7 +280,7 @@ export class Swarm {
         return [{ index, origin: before.origin, x: before.x, old: before.outcome, new: { kind: "raised" as const, type: b.type, text: b.problem }, places: before.places }];
       });
       this.runs += flights.length * 2;
-      return { trial: id, given: a?.given ?? 0, flights, ...(a?.code ? { code: a.code } : {}), ...(problem ? { problem } : {}) };
+      return { trial: id, given: a?.given ?? 0, flights, ...(a?.code ? { code: a.code } : {}), ...(problem ? { problem } : {}), ...(a?.hint ? { hint: a.hint } : {}) };
     });
   }
 
@@ -298,6 +306,7 @@ export class Swarm {
           found.set(entry.trial, { given: entry.given ?? 0, inputs: new Map(), ...(entry.code ? { code: entry.code } : {}), ...(entry.load.kind === "ok" ? {} : { problem: `${entry.load.type}: ${entry.load.text}`, type: entry.load.type }) });
         } else if (entry.input !== undefined) {
           found.get(entry.trial)?.inputs.set(entry.input, { origin: entry.origin, x: entry.x, plain: entry.plain, looks: entry.looks, outcome: entry.outcome, places: entry.places, ms: entry.ms ?? 0 });
+          if (entry.hint) found.get(entry.trial)!.hint ??= entry.hint;
           onInput(entry.trial, entry.input);
         }
       }).catch((error: Error) => {
@@ -311,4 +320,4 @@ export class Swarm {
   }
 }
 
-interface Loaded { given: number; code?: string; problem?: string; type?: string; inputs: Map<number, { origin: Flight["origin"]; x: string; plain?: boolean; looks?: string; outcome: Outcome; places: number[]; ms: number }> }
+interface Loaded { given: number; /** What there is instead of a name that a trial got wrong. */ hint?: string; code?: string; problem?: string; type?: string; inputs: Map<number, { origin: Flight["origin"]; x: string; plain?: boolean; looks?: string; outcome: Outcome; places: number[]; ms: number }> }
