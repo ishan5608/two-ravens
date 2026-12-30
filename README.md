@@ -43,12 +43,14 @@ needed for private repositories and for posting comments.
 2. **Seven agents write trials.** A trial is a small Python file with a list of inputs and one use of the library. Six
    Huginn agents each have one way to break a change: odd values, removed lines, sizes, state, combinations, text. Muninn
    lists the promises, word for word, and writes trials for them. Sentences like "no behaviour change" are found by code, so
-   the most important promise is never missed.
+   the most important promise is never missed. One kind of trial needs no model: when a public class changed, code sets each
+   of its public settings, also inside its parts, and takes the object through copy, deep copy and pickle.
 3. **The flight.** Every trial runs on both versions. The runner adds hundreds of inputs of its own by changing one thing
-   at a time: `None`, empty, another type, repeated, 40 times longer, words from the diff. Random numbers, ids, temporary
+   at a time: `None`, empty, another type, repeated, 40 times longer, words from the diff, a sign in front of a word. Random numbers, ids, temporary
    names and the clock are the same for both versions, so chance never looks like a change.
 4. **A closer look.** One more agent sees the results and writes trials for changed lines that no input has reached. Meanwhile
-   the strongest free model has thought for a minute or two about what most likely broke. Its trials fly in this second round.
+   the strongest free model has thought for a minute or two about what most likely broke. And trials that didn't work, about
+   four in ten, go back once with the error and a list of what the library really offers. All of them fly in this second round.
 5. **Settle.** Differences run twice more in new containers. What doesn't come back exactly is dropped. Then each input is
    made as small as possible.
 6. **Three votes.** Which promise speaks of which changed input? What no promise speaks of is a surprise. Code sets limits here:
