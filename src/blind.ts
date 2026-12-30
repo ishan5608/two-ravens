@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { closeFutureAgiTracing } from "@future-agi/omega-core";
 import { Comparison } from "./comparison.ts";
+import type { Context } from "./context.ts";
 import { loadEnv } from "./env.ts";
 import { explain } from "./errors.ts";
 import { createLadder } from "./model.ts";
@@ -48,11 +49,13 @@ async function knownBreaks(item: BlindCase, folder: ReviewFolder): Promise<{ kno
   const flights = ["flight", "second-flight"].map((step) => folder.saved<{ value: { trials: Trial[] } }>(step)!.value.trials);
   const { findings, kept } = folder.saved<{ value: Evidenced }>("evidence")!.value;
   const differences = [...findings, ...kept].map(({ difference }) => difference);
+  const context = folder.saved<{ value: Context }>("context")!.value;
   const repaired = new Comparison(repoOf(item), `${item.repairedBy}^1`, item.repairedBy);
   try {
     await repaired.prepare();
-    const again = await new Swarm({ dirs: repaired.dirs, image: repaired.image, python: repaired.python, roots: repaired.roots, places: [] }).again(flights.flat(), differences);
-    const hits = differences.map(({ example }, i) => isRepaired(example, again[i]));
+    const again = await new Swarm({ dirs: repaired.dirs, image: repaired.image, python: repaired.python, roots: repaired.roots, places: [], words: context.words, numbers: context.numbers }).again(flights.flat(), differences);
+    // The made inputs depend on the words of the change. Another input under the same number says nothing about this one.
+    const hits = differences.map(({ example }, i) => again[i]?.x === example.x && isRepaired(example, again[i]));
     return { known: findings.filter((_, i) => hits[i]).map(({ id }) => id), promised: hits.slice(findings.length).some(Boolean) };
   } finally {
     repaired.close();
