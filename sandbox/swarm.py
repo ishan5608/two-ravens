@@ -137,10 +137,46 @@ def show(value, depth=0, seen=(), read=True):
     return f"<{name} {deeper(fields)}>" if fields else f"<{name}>"
 
 
-def source(value, names, depth=0):
-    """Python code that makes this value again, or None. `names` are the functions and classes the trial defines."""
+def origins_of(code, given):
+    """
+    The code that made each part of the given inputs, by the part's id: its own words where INPUTS is a plain list, else
+    its place in INPUTS. An object's repr isn't enough: Optional(str, default=99) of voluptuous prints as <class 'str'>.
+    """
+    found = {}
+
+    def walk(node, value):
+        if isinstance(node, (ast.List, ast.Tuple)) and type(value) is (list if isinstance(node, ast.List) else tuple) and len(node.elts) == len(value) and not any(isinstance(item, ast.Starred) for item in node.elts):
+            for part, item in zip(node.elts, value):
+                walk(part, item)
+        elif isinstance(node, ast.Dict) and type(value) is dict and len(node.keys) == len(value) and None not in node.keys:
+            for key, item, (real_key, real_item) in zip(node.keys, node.values, value.items()):
+                walk(key, real_key)
+                walk(item, real_item)
+        else:
+            found.setdefault(id(value), f"({ast.unparse(node)})" if isinstance(node, (ast.Lambda, ast.IfExp, ast.BoolOp, ast.BinOp, ast.Compare, ast.UnaryOp)) else ast.unparse(node))
+
+    tree = ast.parse(code)
+    made = [node for node in tree.body if isinstance(node, ast.Assign) and any(isinstance(target, ast.Name) and target.id == "INPUTS" for target in node.targets)]
+    if len(made) != 1:
+        return found
+    if isinstance(made[0].value, (ast.List, ast.Tuple)):
+        if len(made[0].value.elts) == len(given):
+            for node, item in zip(made[0].value.elts, given):
+                walk(node, item)
+    for i, item in enumerate(given):
+        for path, part in spots(item):
+            if all(isinstance(step, int) or type(step) is str for step in path):
+                found.setdefault(id(part), f"INPUTS[{i}]" + "".join(f"[{step!r}]" for step in path))
+    return found
+
+
+def source(value, names, depth=0, origins={}):
+    """
+    Python code that makes this value again, or None. `names` are the functions and classes the trial defines, `origins`
+    the code that made other objects. What this returns is run again on both versions before anybody sees it.
+    """
     kind = type(value)
-    deeper = lambda item: source(item, names, depth + 1)
+    deeper = lambda item: source(item, names, depth + 1, origins)
     if value is None or kind in (bool, int, str, bytes, bytearray, complex, range):
         return repr(value)
     if kind is float:
@@ -164,10 +200,12 @@ def source(value, names, depth=0):
         return items and f"iter({items})"
     if kind is TextSubclass:
         return f'type("Text", (str,), {{}})({str.__repr__(value)})'
+    if kind is ShownText:
+        return f'type("Shown", (str,), {{"__str__": lambda self: "shown"}})({str.__repr__(value)})'
     name = getattr(value, "__name__", None)
     if isinstance(name, str) and name.isidentifier() and (names.get(name) is value or getattr(builtins, name, None) is value):
         return name
-    return None
+    return origins.get(id(value))
 
 
 # ---------- making more inputs ----------
@@ -175,6 +213,14 @@ class TextSubclass(str):
     """A str subclass, as enums and some libraries use."""
     def __repr__(self):
         return f"TextSubclass({str.__repr__(self)})"
+
+
+class ShownText(str):
+    """A str whose str() is something else, as with a (str, Enum) member or a label class."""
+    def __str__(self):
+        return "shown"
+    def __repr__(self):
+        return f"ShownText({str.__repr__(self)})"
 
 
 class OneShot:
@@ -221,6 +267,7 @@ def text_changes(text, words, dice):
     yield text.lower()
     yield ""
     yield TextSubclass(text)
+    yield ShownText(text)
     for word in dice.sample(words, min(len(words), 6)):
         at = dice.randrange(len(parts) + 1)
         yield "".join(parts[:at] + [word] + parts[at:])
@@ -420,7 +467,8 @@ def script_for(code, x):
     """The trial as a short script for one input: only what this input needs, with print() instead of return."""
     tree = ast.parse(code)
     run = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "run")
-    rest = [node for node in tree.body if node is not run and not (isinstance(node, ast.Assign) and any(isinstance(target, ast.Name) and target.id == "INPUTS" for target in node.targets))]
+    needed = any(isinstance(node, ast.Name) and node.id == "INPUTS" for node in ast.walk(ast.parse(x, mode="eval")))
+    rest = [node for node in tree.body if node is not run and (needed or not (isinstance(node, ast.Assign) and any(isinstance(target, ast.Name) and target.id == "INPUTS" for target in node.targets)))]
     returns = [node for node in ast.walk(run) if isinstance(node, ast.Return)]
     argument = run.args.args[0].arg if run.args.args else "x"
     last = run.body[-1]
@@ -521,7 +569,7 @@ def trial(job, spec, emit):
     same_world(home)
     signal.signal(signal.SIGALRM, lambda *_: (_ for _ in ()).throw(TimeoutError("loading took too long")))
     signal.setitimer(signal.ITIMER_REAL, LOAD_SECONDS)
-    namespace = {"__name__": "two_ravens_trial", "TextSubclass": TextSubclass, "OneShot": OneShot}
+    namespace = {"__name__": "two_ravens_trial", "TextSubclass": TextSubclass, "ShownText": ShownText, "OneShot": OneShot}
     real_out, sys.stdout = sys.stdout, io.StringIO()
     try:
         code = tidy(spec["code"])
@@ -534,6 +582,10 @@ def trial(job, spec, emit):
     finally:
         signal.setitimer(signal.ITIMER_REAL, 0)
         sys.stdout = real_out
+    try:
+        origins = origins_of(code or spec["code"], given) if isinstance(namespace.get("INPUTS"), (list, tuple)) else {}
+    except Exception:
+        origins = {}
     explicit = spec.get("explicit")
     if explicit is not None:
         inputs = [(None, "given", eval(text, namespace)) for text in explicit]
@@ -562,14 +614,18 @@ def trial(job, spec, emit):
         if time.monotonic() > stop:
             emit({"trial": spec["id"], "cut": index})
             break
-        plain = source(item, namespace)
-        text = plain if plain is not None and len(plain) <= MAX_TEXT else safe_repr(item)
+        plain = source(item, namespace, origins=origins)
+        if plain is not None and len(plain) > MAX_TEXT:
+            plain = None
+        text = plain if plain is not None else safe_repr(item)
+        # A place in INPUTS says nothing to a reader, so what it prints as comes along.
+        looks = safe_repr(item) if plain is not None and "INPUTS[" in plain else None
         started = time.monotonic()
         folder = os.path.join(home, f"input{index}")
         answer = forked(lambda: attempt(run, item, places, home, folder, files), spec.get("seconds", INPUT_SECONDS))
         shutil.rmtree(folder, ignore_errors=True)
         outcome, reached = answer if isinstance(answer, list) else (answer, [])
-        emit({"trial": spec["id"], "input": index, "origin": origin, "x": text, "plain": plain is not None, "outcome": outcome, "places": reached, "ms": round((time.monotonic() - started) * 1000)})
+        emit({"trial": spec["id"], "input": index, "origin": origin, "x": text, "plain": plain is not None, **({"looks": looks} if looks else {}), "outcome": outcome, "places": reached, "ms": round((time.monotonic() - started) * 1000)})
 
 
 def main():

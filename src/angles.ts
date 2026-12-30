@@ -69,7 +69,7 @@ def run(x):
   },
   {
     id: "state", name: "state and copies",
-    job: "Treat the objects the change touches as things with a life: change every public attribute and option after creation, then use, copy, deep copy, pickle, print, compare, hash or reuse them, and look at every public attribute afterwards. Do the same with the objects it holds: set a public attribute of a part (thing.part.option = value) and see whether it survives. Call things twice. Check that arguments and shared objects are left alone.",
+    job: "Treat the objects the change touches as things with a life: change every public attribute and option after creation, then use, copy, deep copy, pickle, print, compare, hash or reuse them, and look at every public attribute afterwards. Do the same with the objects it holds: set a public attribute of a part (thing.part.option = value) and see whether it survives. Do this for every public attribute of every part, not only for the ones the diff names. Call things twice. Check that arguments and shared objects are left alone.",
     example: `import copy, pickle
 from shapes import Rule
 
@@ -88,7 +88,7 @@ def run(x):
   },
   {
     id: "mixes", name: "combinations",
-    job: "Combine options, features and kinds of input that meet in the changed code: itertools.product over 3 to 5 lists of choices, up to 300 combinations per trial. Bugs hide where two features are used together that nobody tried together.",
+    job: "Combine options, features and kinds of input that meet in the changed code: itertools.product over 3 to 5 lists of choices, up to 300 combinations per trial. Bugs hide where two features are used together that nobody tried together. One list of choices must come from outside the diff: go through the surrounding function and the project's documentation, and take the options and features that also pass through the changed lines, such as priorities, defaults, filters, wildcards or removal markers.",
     example: `import itertools
 from shapes import render
 
@@ -101,7 +101,7 @@ def run(x):
   },
   {
     id: "texts", name: "text in pieces",
-    job: "If the changed code reads, writes or splits text (a parser, a format, a path, a pattern), build many texts from pieces with itertools.product: every keyword in lower and upper case and in its longer forms, quotes with special signs inside them, comments, nesting, repeated parts, signs and operators at the start of each part, odd spacing and line ends. Return the whole parsed structure. If the change has nothing to do with text, vary the kinds of objects that go in instead.",
+    job: "If the changed code reads, writes or splits text (a parser, a format, a path, a pattern), build many texts from pieces with itertools.product: every keyword in lower and upper case and in its longer forms, quotes with special signs inside them, comments, nesting, repeated parts, signs and operators at the start of each part, odd spacing and line ends. If the change is about a keyword or sign, write every valid construct in which it may stand, as the format's own manual would show it: also inside brackets and other constructs, spread over several lines, and with a longer expression that starts with the same sign. Broken text shows little, so most texts must be valid. Return the whole parsed structure. If the change has nothing to do with text, vary the kinds of objects that go in instead.",
     example: `import itertools
 from shapes import load
 

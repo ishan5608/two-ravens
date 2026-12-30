@@ -34,6 +34,8 @@ export interface Flight {
   /** The input: Python code that makes it when `plain`, else a description. */
   x: string;
   plain?: boolean;
+  /** How the input prints, when `x` is only its place in the trial's INPUTS. */
+  looks?: string;
   old: Outcome;
   new: Outcome;
   places: number[];
@@ -57,9 +59,12 @@ export function valueEffect(old = "", now = ""): Effect {
   if (before.join("") === after.join("")) return "shape";
   const count = (list: string[]) => list.reduce((map, piece) => map.set(piece, (map.get(piece) ?? 0) + 1), new Map<string, number>());
   const [a, b] = [count(before), count(after)];
-  const missing = [...a].some(([piece, times]) => (b.get(piece) ?? 0) < times);
-  const extra = [...b].some(([piece, times]) => (a.get(piece) ?? 0) < times);
+  const lacks = (one: Map<string, number>, other: Map<string, number>) => [...one].some(([piece, times]) => (other.get(piece) ?? 0) < times);
+  const [missing, extra] = [lacks(a, b), lacks(b, a)];
   if (!missing && !extra) return "order";
+  // Words can be cut in other places and lose letters on the way. Numbers stay whole: 12 isn't 1 with something lost.
+  const letters = (list: string[]) => count(list.flatMap((piece) => piece.match(/\d+|\p{L}/gu) ?? []));
+  if (missing && extra && !lacks(letters(after), letters(before)) && lacks(letters(before), letters(after))) return "loses";
   return missing && !extra ? "loses" : extra && !missing ? "adds" : "value";
 }
 
@@ -89,8 +94,8 @@ export interface Difference {
 
 const keyOf = (effect: Effect, flight: Flight) => [effect, flight.old.type ?? "", flight.new.type ?? "", flight.places.join(",")].join("|");
 
-/** Up to three more inputs, each with as many new pieces as possible. A side effect often hides among inputs that look alike. */
-function variety({ example, inputs }: Difference, flights: Flight[], most = 3): Flight[] {
+/** Up to five more inputs, each with as many new pieces as possible. A side effect often hides among inputs that look alike. */
+function variety({ example, inputs }: Difference, flights: Flight[], most = 5): Flight[] {
   const pieces = (text: string) => new Set(text.toLowerCase().match(/[\p{L}\p{N}_]+|[^\s\p{L}\p{N}_]/gu) ?? []);
   const seen = pieces(example.x);
   const left = flights.filter((flight) => inputs.includes(flight.index) && flight !== example && flight.x.length < 600);
@@ -241,7 +246,7 @@ export class Swarm {
       if (!before || !after) return undefined;
       // Only one side ran out of time, and the other wasn't quick either: that's the clock, not the code.
       if ((before.outcome.kind === "timeout") !== (after.outcome.kind === "timeout") && Math.min(before.ms, after.ms) > 250) return undefined;
-      return { index, origin: before.origin, x: before.x, ...(before.plain ? { plain: true } : {}), old: before.outcome, new: after.outcome, places: [...new Set([...before.places, ...after.places])].sort((x, y) => x - y) };
+      return { index, origin: before.origin, x: before.x, ...(before.plain ? { plain: true } : {}), ...(before.looks ? { looks: before.looks } : {}), old: before.outcome, new: after.outcome, places: [...new Set([...before.places, ...after.places])].sort((x, y) => x - y) };
     };
     const read = (side: Side) => this.#side(side, specs, vary, seed, sides[side], (trial, index) => {
       const flight = onPair && pair(trial, index);
@@ -285,7 +290,7 @@ export class Swarm {
         else if (entry.load) {
           found.set(entry.trial, { given: entry.given ?? 0, inputs: new Map(), ...(entry.code ? { code: entry.code } : {}), ...(entry.load.kind === "ok" ? {} : { problem: `${entry.load.type}: ${entry.load.text}`, type: entry.load.type }) });
         } else if (entry.input !== undefined) {
-          found.get(entry.trial)?.inputs.set(entry.input, { origin: entry.origin, x: entry.x, plain: entry.plain, outcome: entry.outcome, places: entry.places, ms: entry.ms ?? 0 });
+          found.get(entry.trial)?.inputs.set(entry.input, { origin: entry.origin, x: entry.x, plain: entry.plain, looks: entry.looks, outcome: entry.outcome, places: entry.places, ms: entry.ms ?? 0 });
           onInput(entry.trial, entry.input);
         }
       }).catch((error: Error) => {
@@ -299,4 +304,4 @@ export class Swarm {
   }
 }
 
-interface Loaded { given: number; code?: string; problem?: string; type?: string; inputs: Map<number, { origin: Flight["origin"]; x: string; plain?: boolean; outcome: Outcome; places: number[]; ms: number }> }
+interface Loaded { given: number; code?: string; problem?: string; type?: string; inputs: Map<number, { origin: Flight["origin"]; x: string; plain?: boolean; looks?: string; outcome: Outcome; places: number[]; ms: number }> }

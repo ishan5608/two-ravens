@@ -11,7 +11,7 @@ import { Comparison } from "./comparison.ts";
 import { describeContext, readContext, type Context } from "./context.ts";
 import { docker, type Environment } from "./environment.ts";
 import { LETTERS, describeOutcome, describeRound, describeUnreached, insideJob, readTrials, reduce, usesInnerParts, usesPrivateModules, type TrialReport } from "./flock.ts";
-import { countVotes, describeClaims, claimsOf, describeInputs, fitSchema, judgeSchema, linesOf, namesOnly, ownWords, readClaimTrials, readingSchema, type Judged, type Promises, type Reading } from "./muninn.ts";
+import { countVotes, describeClaims, announcedBy, announcedSchema, claimsOf, describeInputs, fitSchema, judgeSchema, linesOf, namesOnly, ownWords, readClaimTrials, readingSchema, type Judged, type Promises, type Reading } from "./muninn.ts";
 import { Ravens, type TraceParent } from "./ravens.ts";
 import { headlineOf, markdown, type Evidence, type PromiseResult, type Report, type Surprise, type Wording } from "./report.ts";
 import { linksOf } from "./links.ts";
@@ -40,7 +40,8 @@ const MATTERS = ["high", "medium", "low"] as const;
 
 /** A sentence that code can write itself, so it's always true. */
 export function plainTitle({ effect, example }: Pick<Difference, "effect" | "example">): string {
-  const input = cut(example.x.replace(/\s+/g, " "), 60);
+  // Only code that makes the input again may stand for it. How an object prints can hide what it is.
+  const input = `${example.plain && !example.looks ? "" : "an input that prints as "}${cut((example.looks ?? example.x).replace(/\s+/g, " "), 60)}`;
   const now = example.new.kind === "raised" ? `raises ${example.new.type}` : example.new.kind === "timeout" ? "never finishes" : example.new.kind === "crashed" ? "crashes the process" : "gives a different result";
   return effect === "works now" ? `For ${input} the old version raised ${example.old.type}, the new version returns a result` : effect === "loses" ? `For ${input} part of the result is missing in the new version` : `For ${input} the new version ${now}`;
 }
@@ -262,12 +263,18 @@ export async function runReview(folder: ReviewFolder, options: ReviewOptions): P
       return { findings: findings.length };
     };
     steps["muninn-judge"] = async (run) => {
-      const { findings: judged } = await folder.once<{ findings: Judged[] }>("muninn-judge", async () => {
+      const { findings: judged } = await folder.once<{ findings: Judged[]; heard?: Heard[] }>("muninn-judge", async () => {
         const { findings } = have<Evidenced>("evidence");
-        if (findings.length === 0) return { findings: [] };
+        if (findings.length === 0) return { findings: [], heard: [] };
         const decisions = start.decisions.length > 0 ? `\n\n# Earlier decisions of the maintainers\n${start.decisions.map((text, i) => `${i + 1}. ${text}`).join("\n")}` : "";
         const list = findings.map(({ id, inner, evidence: { script, checked, x, old, new: now, also } }) => `Finding ${id}${inner ? " (uses inner parts of the library)" : ""}\nscript:\n${cut(script, 1500)}${checked ? "" : `\nwith x = ${x}`}\nbefore: ${old}\nafter: ${now}${also.length > 0 ? `\nalso changed for: ${also.map((one) => cut(one, 120)).join("  and  ")}` : ""}`);
-        return ravens.ask("muninn-judge", `${pullText}\n\n${cut(describeContext({ ...context, tests: [], imports: {} }), 12_000)}${decisions}\n\n# Findings\n${list.join("\n\n")}`, judgeSchema, under(run));
+        const said = `# The pull request's text\n${lines.map((line, i) => `${i + 1}. ${line}`).join("\n")}\n\n# Findings\n${list.join("\n\n")}`;
+        const votes = lines.length === 0 ? [] : await Promise.allSettled([1, 2].map(() => ravens.ask("muninn-heard", said, announcedSchema, under(run))));
+        for (const vote of votes) if (vote.status === "rejected") goOnWith(undefined)(vote.reason);
+        const cast = votes.flatMap((vote) => (vote.status === "fulfilled" ? [vote.value] : []));
+        const heard = findings.flatMap(({ id }) => { const line = announcedBy(cast, id, lines); return line > 0 ? [{ id, quote: lines[line - 1] }] : []; });
+        const { findings: verdicts } = await ravens.ask("muninn-judge", `${pullText}\n\n${cut(describeContext({ ...context, tests: [], imports: {} }), 12_000)}${decisions}\n\n# Findings\n${list.join("\n\n")}`, judgeSchema, under(run));
+        return { findings: verdicts, heard };
       });
       return { judged: judged.length };
     };
@@ -276,12 +283,14 @@ export async function runReview(folder: ReviewFolder, options: ReviewOptions): P
         const { claims } = have<Promises>("muninn-promises");
         const { kept, findings } = have<Evidenced>("evidence");
         const { reports, trials } = flights();
-        const sorted = sort(findings, have<{ findings: Judged[] }>("muninn-judge").findings, start.decisions);
+        const { findings: judgements, heard = [] } = have<{ findings: Judged[]; heard?: Heard[] }>("muninn-judge");
+        const sorted = sort(findings, judgements, start.decisions, heard);
         const surprises: Surprise[] = await Promise.all(sorted.surprises.map(async ({ finding: { id, plain, evidence }, judged, matters }) => {
           const { script, x, old, new: now, count, also } = evidence;
           const facts = `The same code ran on the old and on the new version of a library.\n\nCode:\n${script}\n\nInput: ${x}\nOld version: ${old}\nNew version: ${now}\n${count} inputs showed this difference.${also.length > 0 ? ` Others are ${also.join(" and ")}.` : ""}`;
           // Two checks for the model's sentence: code looks for every value it names, Future AGI for everything it claims.
-          let wording: Wording = judged && namesOnly(judged.title, facts) ? "unchecked" : "replaced";
+          // A title names the input. Without a script that ran again nobody knows that its text tells the whole input.
+          let wording: Wording = judged && evidence.checked && namesOnly(judged.title, facts) ? "unchecked" : "replaced";
           if (wording === "unchecked" && checkWording) {
             const { passed, reason } = await checkWording(judged!.title, facts);
             wording = passed === undefined ? "unchecked" : passed ? "supported" : "replaced";
@@ -308,7 +317,7 @@ export async function runReview(folder: ReviewFolder, options: ReviewOptions): P
         return {
           title: start.title, ...(start.pull ? { pull: start.pull } : {}), baseSha: start.baseSha, headSha: start.headSha,
           ...headlineOf(promises, surprises, inputs, unreached.length + skipped), promises, surprises,
-          minor: sorted.minor.map(({ id, plain, hidden, evidence }) => ({ id, title: hidden ? `Only inside the library: ${plain}` : plain, x: evidence.x })),
+          minor: sorted.minor.map(({ id, plain, hidden, evidence }) => ({ id, title: heard.some((one) => one.id === id) ? `Announced (“${cut(heard.find((one) => one.id === id)!.quote, 90)}”): ${plain}` : hidden ? `Only inside the library: ${plain}` : plain, x: evidence.x })),
           skipped,
           counts: { inputs, changed: reports.reduce((sum, { marks }) => sum + [...marks].filter((mark) => mark !== "." && mark !== LETTERS.message && mark !== LETTERS.rounding).length, 0), trials: trials.length, differences: reports.reduce((sum, one) => sum + one.differences.length, 0), confirmed: settled.length },
           unreached, ...(Object.keys(environment.broken).length > 0 ? { note: `Part of the change can't be loaded here. ${Object.entries(environment.broken).slice(0, 3).map(([name, why]) => `${name}: ${why}`).join(" ")}${environment.note ? ` ${environment.note}` : ""}` } : {}), models: { ...(provider.answered ?? {}) },
@@ -316,7 +325,8 @@ export async function runReview(folder: ReviewFolder, options: ReviewOptions): P
       });
       writeWhole(join(folder.path, "report.md"), markdown(result));
       const { findings } = have<Evidenced>("evidence");
-      const { folded } = sort(findings, have<{ findings: Judged[] }>("muninn-judge").findings, start.decisions);
+      const { findings: judgements, heard = [] } = have<{ findings: Judged[]; heard?: Heard[] }>("muninn-judge");
+      const { folded } = sort(findings, judgements, start.decisions, heard);
       const shown = new Set(result.surprises.map(({ id }) => id));
       const kept = new Set(result.promises.filter(({ kind, verdict }) => kind === "changes" && verdict === "kept").map(({ id }) => id));
       const findingOf = (trial: number, index: number) => {
@@ -400,6 +410,8 @@ const describeBroken = ({ broken }: Environment) => (Object.keys(broken).length 
 const pickedKinds = (reports: TrialReport[]) => kindsOf(pick(reports.flatMap((one) => one.differences))).size;
 
 export interface Finding { id: number; /** A title that code wrote. */ plain: string; inner: boolean; /** Seen only through a private module, so no caller can meet it. */ hidden?: boolean; evidence: Evidence; difference: Difference }
+/** A finding that a line of the text announces after all. It's listed with the small ones and never dropped. */
+export interface Heard { id: number; quote: string }
 export interface Evidenced { kept: { claim: number; evidence: Evidence; difference: Difference }[]; findings: Finding[] }
 
 /** The most telling example first: the worst effect, then one that somebody wrote, then a short one. */
@@ -443,12 +455,14 @@ export function assign(differences: Difference[], fits: number[][]): { kept: { c
  * Decides what a person has to see. The model says what matters, but it can't make anything measured disappear: what it
  * leaves out or plays down is listed as small, and an error or lost data is never small.
  */
-export function sort(findings: Finding[], verdicts: Judged[], decisions: string[]): { surprises: { finding: Finding; judged?: Judged; matters: "high" | "medium" | "low" }[]; minor: Finding[]; /** Findings that repeat another one, and which. */ folded: Map<number, number> } {
+export function sort(findings: Finding[], verdicts: Judged[], decisions: string[], heard: Heard[] = []): { surprises: { finding: Finding; judged?: Judged; matters: "high" | "medium" | "low" }[]; minor: Finding[]; /** Findings that repeat another one, and which. */ folded: Map<number, number> } {
   const folded = new Map<number, number>();
   const surprises: { finding: Finding; judged?: Judged; matters: "high" | "medium" | "low" }[] = [];
   const minor: Finding[] = [];
   const places = new Map<number, "shown" | "minor">();
-  for (const finding of findings) {
+  // What the text announces goes last, so that nothing unannounced is folded into it.
+  const announced = findings.filter(({ id }) => heard.some((one) => one.id === id));
+  for (const finding of findings.filter((one) => !announced.includes(one))) {
     const { id, inner, hidden, evidence } = finding;
     const judged = verdicts.find((one) => one.id === id);
     const loud = ["breaks", "hangs", "loses"].includes(evidence.effect);
@@ -469,5 +483,5 @@ export function sort(findings: Finding[], verdicts: Judged[], decisions: string[
     else surprises.push({ finding, ...(judged ? { judged } : {}), matters });
   }
   surprises.sort((a, b) => MATTERS.indexOf(a.matters) - MATTERS.indexOf(b.matters) || EFFECTS.indexOf(a.finding.evidence.effect) - EFFECTS.indexOf(b.finding.evidence.effect));
-  return { surprises: surprises.slice(0, 5), minor: [...minor, ...surprises.slice(5).map(({ finding }) => finding)], folded };
+  return { surprises: surprises.slice(0, 5), minor: [...announced, ...minor, ...surprises.slice(5).map(({ finding }) => finding)], folded };
 }

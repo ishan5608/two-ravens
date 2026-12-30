@@ -91,7 +91,7 @@ function block(text: string, language = ""): string {
 const inline = (text: string) => text.replace(/[\r\n]+/g, " ").replace(/([\\*_[\]<>|])/g, "\\$1");
 
 function proof({ x, old, new: now, count, script, checked, also }: Evidence): string {
-  return `${block(`before: ${old}\nafter:  ${now}`)}\n${checked ? "" : `\nFor the input \`x = ${x.replaceAll("`", "'").slice(0, 300)}\`:\n`}\n${block(script.trim(), "python")}\n${also.length > 0 ? `\nAlso for ${also.slice(0, 2).map((one) => `\`${one.replaceAll("`", "'").replace(/\s+/g, " ").slice(0, 90)}\``).join(" and ")}.` : count > 1 ? `\n${count} of the tried inputs show this.` : ""}`.trim();
+  return `${block(`before: ${old}\nafter:  ${now}`)}\n${checked ? "" : `\nFor an input that prints as \`${x.replaceAll("`", "'").slice(0, 300)}\`:\n`}\n${block(script.trim(), "python")}\n${also.length > 0 ? `\nAlso for ${also.slice(0, 2).map((one) => `\`${one.replaceAll("`", "'").replace(/\s+/g, " ").slice(0, 90)}\``).join(" and ")}.` : count > 1 ? `\n${count} of the tried inputs show this.` : ""}`.trim();
 }
 
 const VERDICT = { kept: "✅ shown", broken: "❌ not true", "not shown": "❔ not shown", "not tested": "➖ can't be tested by running it" };

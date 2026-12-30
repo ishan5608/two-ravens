@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { insideJob, readTrials, usesInnerParts, usesPrivateModules } from "../src/flock.ts";
 import { parsePullRequest } from "../src/github.ts";
-import { countVotes, keepsIn, linesOf, namesOnly, ownWords, claimsOf, readClaimTrials, type Claim, type Fits, type Judged } from "../src/muninn.ts";
+import { announcedBy, countVotes, keepsIn, linesOf, namesOnly, ownWords, claimsOf, readClaimTrials, type Claim, type Fits, type Judged } from "../src/muninn.ts";
 import { headlineOf, markdown, type Evidence, type PromiseResult, type Report, type Surprise } from "../src/report.ts";
-import { assign, sort, type Finding } from "../src/review.ts";
+import { assign, plainTitle, sort, type Finding } from "../src/review.ts";
 import { isRepaired, scoreOf } from "../src/score.ts";
 import type { Difference, Effect, Flight } from "../src/swarm.ts";
 
@@ -50,6 +50,23 @@ test("a promise needs a majority of the votes for each input", () => {
   const differences = [difference([flight("a"), flight("b"), flight("c")])];
   assert.deepEqual(countVotes([vote(1, 1, 1), vote(1, 0, 2), vote(1, 0, 0)], differences, [claim(1), claim(2, "keeps")]), [[1, 0, 0]]);
   assert.deepEqual(countVotes([], differences, [claim(1)]), [[0, 0, 0]]);
+});
+test("only a line that every vote finds can announce a finding", () => {
+  const vote = (line: number) => ({ findings: [{ id: 1, line, because: "" }] });
+  const lines = ["Reject None", "Faster"];
+  assert.equal(announcedBy([vote(1), vote(1)], 1, lines), 1);
+  assert.deepEqual([[vote(1), vote(0)], [vote(1)], [vote(7), vote(7)], []].map((votes) => announcedBy(votes, 1, lines)), [0, 0, 0, 0]);
+});
+test("an announced finding stays in the list of small ones, and hides nothing", () => {
+  const findings = [finding(1, "breaks", "same error"), finding(2, "breaks", "same error"), finding(3)];
+  const { surprises, minor } = sort(findings, [judged(1), judged(2), judged(3)], [], [{ id: 1, quote: "Reject None" }]);
+  assert.deepEqual([surprises.map(({ finding: { id } }) => id), minor.map(({ id }) => id)], [[2, 3], [1]]);
+});
+test("a title written by code doesn't take how an object prints for the object", () => {
+  const example = { ...flight("INPUTS[3][0]"), looks: "<class 'str'>" };
+  assert.match(plainTitle({ effect: "value", example }), /an input that prints as <class 'str'>/);
+  assert.match(plainTitle({ effect: "value", example: { ...flight("<class 'str'>"), plain: undefined } }), /prints as/);
+  assert.doesNotMatch(plainTitle({ effect: "value", example: flight("(1, 2)") }), /prints as/);
 });
 test("an input that changed beside a promise becomes a finding of its own", () => {
   const { kept, findings } = assign([difference([flight("with end"), flight("without")]), difference([flight("without too")])], [[1, 0], [0]]);

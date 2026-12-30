@@ -723,7 +723,7 @@ function paneItem() {
   const marked = marksOfSelection().length;
   return [
     ...top,
-    evidence ? el("div", { className: "between" }, calls(evidence.checked ? callsOf(evidence.script) : [`x = ${evidence.x}`], evidence.checked ? "Code" : "Input")) : null,
+    evidence ? el("div", { className: "between" }, calls(evidence.checked ? callsOf(evidence.script) : [evidence.x], evidence.checked ? "Code" : "Input, as it prints")) : null,
     evidence ? sides(evidence.old, evidence.new, evidence.script, finding || twin ? "red" : "gold") : null,
     evidence ? small(proofWords(finding, evidence)) : null,
     evidence?.also.length > 0 ? small(`Also for ${sentence(evidence.also.slice(0, 3).map((x) => `\`${oneLine(cut(x, 90)).replaceAll("`", "’")}\``))}.`) : null,

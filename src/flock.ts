@@ -57,7 +57,7 @@ export const BIRDS = [
   })),
   {
     id: "huginn-closer", name: "Huginn: closer look", description: "Repairs trials and reaches the rest of the change",
-    instructions: `${ROLE}\n\nA first round of trials has run. Take a closer look: repair the trials that didn't work, reach the changed code that no trial ran, and follow up on differences that hint at more. Don't repeat trials that worked. Write 2 to 6 trials.\n\n${TRIAL_RULES}\n\n${REPLY_FORMAT}\n\nAn example for another project:\n\n### an example\n\`\`\`python\n${ANGLES[1].example}\n\`\`\``,
+    instructions: `${ROLE}\n\nA first round of trials has run. Take a closer look: repair the trials that didn't work, reach the changed code that no trial ran, and follow up on differences that hint at more. Then think about what is missing: for each changed line, which kinds of input reach it that no trial has tried yet? Name the case that a hurried author would forget, and try that. Don't repeat trials that worked. Write 2 to 6 trials.\n\n${TRIAL_RULES}\n\n${REPLY_FORMAT}\n\nAn example for another project:\n\n### an example\n\`\`\`python\n${ANGLES[1].example}\n\`\`\``,
   },
 ];
 
@@ -92,7 +92,7 @@ export function reduce(result: TrialResult): TrialReport {
 /** What the closer look gets to read, or undefined when there's nothing left to do. */
 export function describeRound(trials: Trial[], reports: TrialReport[], unreached: string): string | undefined {
   const broken = reports.filter(({ problem }) => problem);
-  if (broken.length === 0 && !unreached && !reports.some(({ trial, differences }) => differences.length > 0 && usesPrivateModules(trials.find(({ id }) => id === trial)?.code ?? ""))) return undefined;
+  if (reports.length === 0) return undefined;
   const differences = reports.flatMap((report) => report.differences).sort((a, b) => EFFECTS.indexOf(a.effect) - EFFECTS.indexOf(b.effect));
   const hidden = (difference: Difference) => (usesPrivateModules(trials.find(({ id }) => id === difference.trial)?.code ?? "") ? " Only a private module shows it so far. Find a call of the public API that shows the same." : "");
   return [
@@ -102,6 +102,7 @@ export function describeRound(trials: Trial[], reports: TrialReport[], unreached
     }),
     ...differences.slice(0, 8).map((difference) => `A difference (${difference.effect}) for ${cut(difference.example.x, 200)}: old ${cut(describeOutcome(difference.example.old), 200)}, new ${cut(describeOutcome(difference.example.new), 200)}${hidden(difference)}`),
     unreached,
+    `Tried so far, so look elsewhere:\n${reports.filter(({ problem }) => !problem).map(({ trial, marks, differences: found }) => { const { name, code } = trials.find(({ id }) => id === trial)!; return `- ${name}: ${marks.length} inputs, ${found.length === 0 ? "no difference" : "with differences"}. ${cut(/^INPUTS\b[\s\S]*?(?=^\S|(?![\s\S]))/m.exec(code)?.[0].replace(/\s+/g, " ") ?? "", 260)}`; }).join("\n")}`,
   ].filter(Boolean).join("\n\n");
 }
 

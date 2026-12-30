@@ -78,6 +78,26 @@ test("examples get smaller, and the short script shows the same", async () => {
   assert.doesNotMatch(script, /INPUTS|json|def run/);
   assert.notEqual(old.printed, now.printed);
 });
+test("an object that prints as something else is shown as the code that made it", async () => {
+  const LABEL = "from shapes import double\nclass Label:\n    def __init__(self, n, twice=1):\n        self.n, self.twice = n, twice\n    def __repr__(self):\n        return repr(self.n)\n";
+  const run = "def run(x):\n    label, note = x\n    return double(label.n, label.twice)\n";
+  // Written out: the input is the author's own words. Made by a loop: its place in INPUTS, and how it prints.
+  const trials = [trial(`${LABEL}INPUTS = [(Label(None, twice=3), {'a': 1})]\n${run}`), trial(`${LABEL}INPUTS = [(Label(n), {'a': 1}) for n in (2, None)]\n${run}`, 2)];
+  const found = (await swarm.fly(trials, 20)).map((result) => group(result)[0]);
+  assert.match(found[0].example.x, /^\(Label\(None, twice=3\), /);
+  assert.match(found[1].example.x, /INPUTS\[1\]/);
+  assert.match(found[1].example.looks!, /^\(None, /);
+  const small = await swarm.shrink(trials, found, 20);
+  const scripts = await swarm.scripts(trials, small);
+  for (const difference of small) assert.deepEqual([scripts.get(difference)?.old.printed?.trim(), scripts.get(difference)?.new.type], ["0", "TypeError"]);
+  assert.match(scripts.get(small[1])!.script, /INPUTS = /);
+});
+test("a text that shows as something else is among the made inputs, and its script runs", async () => {
+  const trials = [trial("import shapes\nINPUTS = ['a b']\ndef run(x):\n    return shapes.double(None if str(x) == 'shown' else 1)\n")];
+  const [found] = group((await swarm.fly(trials))[0]).filter(({ effect }) => effect === "breaks");
+  assert.match(found.example.x, /^type\("Shown"/);
+  assert.equal((await swarm.scripts(trials, [found])).get(found)?.new.type, "TypeError");
+});
 test("knows which changed lines ran, also behind a private name", async () => {
   const context = await readContext(comparison);
   const name = context.changed.find((item) => item.name === "Box._name")!;
@@ -102,6 +122,9 @@ test("names what happened to a caller", () => {
     [{ kind: "raised", type: "KeyError", text: "" }, { kind: "raised", type: "ValueError", text: "" }, "error type"],
     [{ kind: "raised", type: "KeyError", text: "a" }, { kind: "raised", type: "KeyError", text: "b" }, "message"],
     [returned("['a', 'b', 'b']"), returned("['a', 'b']"), "loses"],
+    [returned("('file', '.tarfile', '.tar')"), returned("('filefile', '.tar')"), "loses"],
+    [returned("('a.b', 'c')"), returned("('a', 'b.c')"), "shape"],
+    [returned("12"), returned("1"), "value"],
     [returned("['a']"), returned("['a', 'b']"), "adds"],
     [returned("['a', 'b']"), returned("['b', 'a']"), "order"],
     [returned("['a', 'b']"), returned("('a', 'b')"), "shape"],

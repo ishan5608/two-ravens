@@ -10,7 +10,7 @@ const inline = (text) => text.replace(/[\r\n]+/g, " ").replace(/([\\*_[\]<>|])/g
 const code = (text, length) => `\`${text.replaceAll("`", "'").replace(/\s+/g, " ").slice(0, length)}\``;
 
 function proof({ x, old, new: now, count, script, checked, also }) {
-  return `${block(`before: ${old}\nafter:  ${now}`)}\n${checked ? "" : `\nFor the input \`x = ${x.replaceAll("`", "'").slice(0, 300)}\`:\n`}\n${block(script.trim(), "python")}\n${also.length > 0 ? `\nAlso for ${also.slice(0, 2).map((one) => code(one, 90)).join(" and ")}.` : count > 1 ? `\n${count} of the tried inputs show this.` : ""}`.trim();
+  return `${block(`before: ${old}\nafter:  ${now}`)}\n${checked ? "" : `\nFor an input that prints as \`${x.replaceAll("`", "'").slice(0, 300)}\`:\n`}\n${block(script.trim(), "python")}\n${also.length > 0 ? `\nAlso for ${also.slice(0, 2).map((one) => code(one, 90)).join(" and ")}.` : count > 1 ? `\n${count} of the tried inputs show this.` : ""}`.trim();
 }
 
 const VERDICT = { kept: "✅ shown", broken: "❌ not true", "not shown": "❔ not shown", "not tested": "➖ can't be tested by running it" };
