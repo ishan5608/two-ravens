@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { describeBroken, insideJob, ofTheChange, readTrials, reduce, usesInnerParts, usesPrivateModules } from "../src/flock.ts";
 import { parsePullRequest, refuseHuge } from "../src/github.ts";
-import { announcedBy, canPromise, countVotes, keepsIn, linesOf, namesOnly, ownWords, claimsOf, readClaimTrials, describeRemoved, removesIn, type Claim, type Fits, type Judged } from "../src/muninn.ts";
+import { announcedBy, canPromise, countVotes, keepsIn, linesOf, namesOnly, ownWords, claimsOf, readClaimTrials, describeRemoved, removesIn, speaking, type Claim, type Fits, type Judged } from "../src/muninn.ts";
 import { headlineOf, markdown, type Evidence, type PromiseResult, type Report, type Surprise } from "../src/report.ts";
 import { assign, droppedImports, isAboutImport, plainTitle, sort, type Finding } from "../src/review.ts";
 import { isRepaired, scoreOf } from "../src/score.ts";
@@ -89,7 +89,15 @@ test("a cleanup that removes support for something announces it, and other clean
   const told = describeRemoved(["Faster", says[0]], "--- a/x.py\n+++ b/x.py\n-    # Jython can't do this\n+    new()");
   assert.match(told, /-    # Jython can't do this/);
   assert.match(told, /Line 2 says/);
-  assert.doesNotMatch(told, /new\(\)|a\/x\.py/);
+  assert.doesNotMatch(told, /new\(\)|a\/x\.py|Only the removed code/);
+  assert.match(describeRemoved([says[0]], "-    parser._reader.setFeature(x)  # not.mentioned\n-    parser.buffer_text = 1\n+    parser.buffer_text = 2"), /Only the removed code used these names: _reader, setFeature\./);
+});
+test("a line that says a change once more can announce it, unless there is no change to repeat", () => {
+  const lines = ["Reject bad tables", "Bad tables are now rejected instead of accepted", "Faster lookup", "Again: no behaviour change"];
+  const read = { lines: lines.map((_, i) => ({ line: i + 1, kind: (["changes", "again", "internal", "again"] as const)[i], says: "" })) };
+  const one = { ...claim(1), quote: lines[0] };
+  assert.deepEqual([...speaking([one], read, lines)], lines.slice(0, 2));
+  assert.deepEqual([...speaking([{ ...one, kind: "untestable" }], read, lines)], []);
 });
 test("a failure that the old version had too isn't the change's doing", () => {
   const raised = (type: string, text: string) => ({ kind: "raised" as const, type, text });

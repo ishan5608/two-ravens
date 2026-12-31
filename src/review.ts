@@ -1,4 +1,4 @@
-import { paidJudge, scout, scoutSettings, withJudge } from "./scout.ts";
+import { scout, scoutSettings, votesOnce, withJudge } from "./scout.ts";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
@@ -14,7 +14,7 @@ import { docker, type Environment } from "./environment.ts";
 import { describeBroken as describeMisfits, ofTheChange, LETTERS, describeOutcome, describeRound, describeUnreached, insideJob, readTrials, reduce, usesInnerParts, usesPrivateModules, type TrialReport } from "./flock.ts";
 import { sendTop } from "./trace.ts";
 import { lifeTrials } from "./life.ts";
-import { countVotes, describeClaims, describeRemoved, announcedBy, announcedSchema, claimsOf, describeInputs, fitSchema, judgeSchema, linesOf, namesOnly, ownWords, readClaimTrials, removesIn, readingSchema, type Judged, type Promises, type Reading } from "./muninn.ts";
+import { countVotes, describeClaims, describeRemoved, announcedBy, announcedSchema, claimsOf, describeInputs, fitSchema, judgeSchema, linesOf, namesOnly, ownWords, readClaimTrials, speaking, readingSchema, type Judged, type Promises, type Reading } from "./muninn.ts";
 import { Ravens, type TraceParent } from "./ravens.ts";
 import { headlineOf, markdown, type Evidence, type PromiseResult, type Report, type Surprise, type Wording } from "./report.ts";
 import { linksOf } from "./links.ts";
@@ -284,7 +284,7 @@ export async function runReview(folder: ReviewFolder, options: ReviewOptions): P
         const claims = have<Promises>("muninn-promises").claims.filter(({ kind }) => kind === "changes");
         if (differences.length === 0 || claims.length === 0) return differences.map(({ others }) => [0, ...others.map(() => 0)]);
         const question = `${pullText}\n\n# Claims\n${describeClaims(claims)}\n\n# Inputs whose result changed\n${describeInputs(differences, flights().trials)}`;
-        const votes = await Promise.allSettled((paidJudge() ? [1] : [1, 2, 3]).map((vote) => ravens.ask("muninn-fit", question, fitSchema, under(run))));
+        const votes = await Promise.allSettled((votesOnce() ? [1] : [1, 2, 3]).map((vote) => ravens.ask("muninn-fit", question, fitSchema, under(run))));
         const cast = votes.flatMap((vote) => (vote.status === "fulfilled" ? [vote.value] : []));
         if (cast.length === 0) throw (votes[0] as PromiseRejectedResult).reason;
         return countVotes(cast, differences, claims);
@@ -322,10 +322,9 @@ export async function runReview(folder: ReviewFolder, options: ReviewOptions): P
         const decisions = start.decisions.length > 0 ? `\n\n# Earlier decisions of the maintainers\n${start.decisions.map((text, i) => `${i + 1}. ${text}`).join("\n")}` : "";
         const list = findings.map(({ id, inner, evidence: { script, checked, x, old, new: now, also, seeded } }) => `Finding ${id}${inner ? " (uses inner parts of the library)" : ""}\nscript:\n${cut(script, 1500)}${checked ? "" : `\nwith x = ${x}`}\nbefore: ${old}\nafter: ${now}${also.length > 0 ? `\nalso changed for: ${also.map((one) => cut(one, 120)).join("  and  ")}` : ""}${seeded ? "\nThe old version gives the same answer in every run. The new one gives this one in some runs of Python and another in others." : ""}`);
         const said = `# The pull request's text\n${lines.map((line, i) => `${i + 1}. ${line}`).join("\n")}${describeRemoved(lines, comparison.diff)}\n\n# Findings\n${list.join("\n\n")}`;
-        // "Optimize" or "clean up" tells nobody to expect another result. Muninn sorted the lines before he saw any finding.
-        const speaks = new Set([...have<Promises>("muninn-promises").claims.filter(({ kind }) => kind === "changes").map(({ quote }) => quote), ...removesIn(lines)]);
-        // The paid judge matched changes and promises already. A second opinion of a weaker model would only blur that.
-        const votes = speaks.size === 0 || paidJudge() ? [] : await Promise.allSettled([1, 2].map(() => ravens.ask("muninn-heard", said, announcedSchema, under(run))));
+        const speaks = speaking(have<Promises>("muninn-promises").claims, have<Reading>("muninn-reads"), lines);
+        // Sonnet matched changes and promises already. A second opinion of a weaker model would only blur that.
+        const votes = speaks.size === 0 || votesOnce() ? [] : await Promise.allSettled([1, 2].map(() => ravens.ask("muninn-heard", said, announcedSchema, under(run))));
         for (const vote of votes) if (vote.status === "rejected") goOnWith(undefined)(vote.reason);
         const cast = votes.flatMap((vote) => (vote.status === "fulfilled" ? [vote.value] : []));
         const heard = findings.flatMap(({ id, difference }) => { const line = announcedBy(cast, id, lines, difference.example); return line > 0 && speaks.has(lines[line - 1]) ? [{ id, quote: lines[line - 1] }] : []; });

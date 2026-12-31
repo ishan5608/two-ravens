@@ -78,12 +78,26 @@ export function keepsIn(lines: string[]): { quote: string; whole: boolean }[] {
 /** Lines that say that something isn't supported any more, also when they call it a cleanup. Whoever relied on it has been told. */
 export const removesIn = (lines: string[]): string[] => lines.filter((line) => !KEEPS.test(line) && /\b(?:remov|drop|delet|discontinu)\w*\b.*(?:\b(?:support|compatib\w*|fallbacks?|shims?|workarounds?|deprecated|legacy)\b|[- ]specific\b)|\bno longer supports?\b/i.test(line));
 
+/**
+ * The lines that can announce something: "optimize" or "clean up" tells nobody to expect another result. Muninn sorted the lines before
+ * he saw any finding. A line that says a change once more often says it more clearly than the first one, so it counts too.
+ */
+export function speaking(claims: Claim[], { lines: read }: Reading, lines: string[]): Set<string> {
+  const changes = claims.filter(({ kind }) => kind === "changes").map(({ quote }) => quote);
+  const again = changes.length > 0 ? read.filter(({ kind, line }) => kind === "again" && lines[line - 1] && !keepsIn([lines[line - 1]]).length).map(({ line }) => lines[line - 1]) : [];
+  return new Set([...changes, ...again, ...removesIn(lines)]);
+}
+
 /** The removed code, and how to tell whether a finding is about it. Empty when no line speaks of ending support. */
 export function describeRemoved(lines: string[], diff: string): string {
   const numbers = removesIn(lines).map((line) => `Line ${lines.indexOf(line) + 1}`);
   if (numbers.length === 0) return "";
   const code = diff.split("\n").filter((line) => /^-(?!--)/.test(line)).join("\n");
-  return `\n\n# Code that the change removes\n${cut(code, 6000)}\n\n${numbers.join(" and ")} ${numbers.length === 1 ? "says" : "say"} that support for something ends. The comments and conditions in the removed code tell what it was for. If a finding's input needs just that, for example an object that behaves like the thing that is no longer supported, the line announces the finding: input_words is the name of that thing, result_words is the line's word for removing it, and worse is false. An ordinary input that never needed the removed code is not announced by it, whatever changed for it.`;
+  // An object with a method that nobody calls any more was made for the removed code, even if it also fails elsewhere.
+  const rest = diff.split("\n").filter((line) => !/^-/.test(line)).join("\n");
+  const gone = [...new Set([...code.replace(/#.*$/gm, "").matchAll(/\.([A-Za-z_]\w{3,})/g)].map(([, name]) => name))].filter((name) => !new RegExp(`\\b${name}\\b`).test(rest)).slice(0, 12);
+  const only = gone.length > 0 ? ` Only the removed code used these names: ${gone.join(", ")}. An input that brings one of them along was made for the removed code, so the line announces its finding too, whatever the error says.` : "";
+  return `\n\n# Code that the change removes\n${cut(code, 6000)}\n\n${numbers.join(" and ")} ${numbers.length === 1 ? "says" : "say"} that support for something ends. The comments and conditions in the removed code tell what it was for. If a finding's input needs just that, for example an object that behaves like the thing that is no longer supported, the line announces the finding: input_words is the name of that thing, result_words is the line's word for removing it, and worse is false.${only} An ordinary input that never needed the removed code is not announced by it, whatever changed for it.`;
 }
 
 export interface Promises { claims: Claim[]; trials: { name: string; code: string; claim: number }[] }

@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { paidJudge, scout, scoutSettings, spent, withJudge, type ScoutSettings } from "../src/scout.ts";
+import { votesOnce, paidJudge, scout, scoutSettings, spent, withJudge, type ScoutSettings } from "../src/scout.ts";
 
 const settings = (send: typeof fetch, limit = 10): ScoutSettings => ({ agent: "a", key: "secret-key", limit, costs: join(mkdtempSync(join(tmpdir(), "two-ravens-scout-")), "costs.jsonl"), send });
 const reply = (body: object, status = 200) => (async () => new Response(JSON.stringify(body), { status })) as unknown as typeof fetch;
@@ -36,8 +36,10 @@ test("beyond the limit nothing is sent, and refused requests count as paid", asy
 });
 test("only the judging agents ask the paid model, and the free ones step in when it can't", async () => {
   assert.equal(paidJudge({ TWO_RAVENS_SCOUT: "a", LYZR_API_KEY: "k" }), undefined);
+  const env = { TWO_RAVENS_SCOUT: "a", LYZR_API_KEY: "k", TWO_RAVENS_JUDGE: "1" };
+  assert.deepEqual([votesOnce(paidJudge(env)), votesOnce(paidJudge({ ...env, TWO_RAVENS_SCOUT_MODEL: "haiku" })), votesOnce(paidJudge({}))], [true, false, false]);
   const free = { id: "free", supports: ["text" as const], generate: async (_request: unknown) => ({ content: "free" }) };
   const ask = async (send: typeof fetch, agent: string) => (await withJudge(free, settings(send)).generate({ model: "m", messages: [{ role: "user", content: "q" }], agent: { id: agent } } as never)).content;
   const paid = reply({ response: "paid¤n" });
-  assert.deepEqual([await ask(paid, "muninn-fit"), await ask(paid, "muninn-judge"), await ask(paid, "huginn-values"), await ask(reply({}, 500), "muninn-fit")], ["paid\\n", "paid\\n", "free", "free"]);
+  assert.deepEqual([await ask(paid, "muninn-fit"), await ask(paid, "muninn-judge"), await ask(paid, "muninn-heard"), await ask(paid, "huginn-values"), await ask(reply({}, 500), "muninn-fit")], ["paid\\n", "paid\\n", "paid\\n", "free", "free"]);
 });

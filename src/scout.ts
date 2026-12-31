@@ -1,4 +1,4 @@
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import type { ModelProvider, ModelRequest } from "@future-agi/omega-core";
@@ -44,12 +44,18 @@ export async function pay(message: string, { agent, key, limit, costs, send, mod
   }
   const { response = "", prompt_tokens = 0, completion_tokens = 0 } = (await answer.json()) as { response?: string; prompt_tokens?: number; completion_tokens?: number };
   note({ usd: PER_REQUEST + prompt_tokens * price.in + completion_tokens * price.out, in: prompt_tokens, out: completion_tokens });
-  return response.replaceAll(BACKSLASH, "\\");
+  const text = response.replaceAll(BACKSLASH, "\\");
+  if (process.env.TWO_RAVENS_PROMPTS) writeFileSync(join(process.env.TWO_RAVENS_PROMPTS, `paid-${Date.now()}.txt`), text);
+  return text;
 }
 
-/** With TWO_RAVENS_JUDGE=1 the same model also matches changes with promises and judges them: two more requests for each review. */
+/**
+ * With TWO_RAVENS_JUDGE=1 the same model also matches changes with promises and judges them. Haiku is cheap enough to vote as often as the
+ * free models do (six requests for each review). Sonnet gets one vote and no second opinion: two requests.
+ */
 export const paidJudge = (env: NodeJS.ProcessEnv = process.env): ScoutSettings | undefined => (env.TWO_RAVENS_JUDGE ? scoutSettings(env) : undefined);
-const JUDGES = new Set(["muninn-fit", "muninn-judge"]);
+export const votesOnce = (settings = paidJudge()): boolean => settings !== undefined && settings.model !== "haiku";
+const JUDGES = new Set(["muninn-fit", "muninn-heard", "muninn-judge"]);
 
 /** Sends the judging agents' questions to the paid model, and everything else, or whatever it can't answer, to the free ones. */
 export function withJudge<T extends ModelProvider>(free: T, settings = paidJudge()): T {
