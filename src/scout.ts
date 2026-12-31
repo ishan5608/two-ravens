@@ -25,6 +25,9 @@ export interface ScoutSettings { agent: string; key: string; limit: number; cost
 export const scoutSettings = (env: NodeJS.ProcessEnv = process.env): ScoutSettings | undefined =>
   env.TWO_RAVENS_SCOUT && env.LYZR_API_KEY ? { agent: env.TWO_RAVENS_SCOUT, key: env.LYZR_API_KEY, limit: Number(env.TWO_RAVENS_SCOUT_LIMIT ?? 10), costs: env.TWO_RAVENS_SCOUT_COSTS ?? COSTS, send: fetch, model: env.TWO_RAVENS_SCOUT_MODEL === "haiku" ? "haiku" : "sonnet" } : undefined;
 
+/** Who writes the likeliest breaks for money. Nobody with TWO_RAVENS_JUDGE=only: then the paid model just judges, and the free ones search. */
+export const paidScout = (env: NodeJS.ProcessEnv = process.env): ScoutSettings | undefined => (env.TWO_RAVENS_JUDGE === "only" ? undefined : scoutSettings(env));
+
 export const spent = (costs: string): number => (existsSync(costs) ? readFileSync(costs, "utf8").split("\n").filter(Boolean).reduce((sum, line) => sum + (JSON.parse(line) as { usd: number }).usd, 0) : 0);
 
 /** One paid request. The cost is written down whatever happens, and nothing is sent beyond the limit. */
@@ -51,7 +54,8 @@ export async function pay(message: string, { agent, key, limit, costs, send, mod
 
 /**
  * With TWO_RAVENS_JUDGE=1 the same model also matches changes with promises and judges them. Haiku is cheap enough to vote as often as the
- * free models do (six requests for each review). Sonnet gets one vote and no second opinion: two requests.
+ * free models do (six requests for each review). Sonnet gets one vote and no second opinion: two requests. TWO_RAVENS_JUDGE=only leaves
+ * the search to the free models.
  */
 export const paidJudge = (env: NodeJS.ProcessEnv = process.env): ScoutSettings | undefined => (env.TWO_RAVENS_JUDGE ? scoutSettings(env) : undefined);
 export const votesOnce = (settings = paidJudge()): boolean => settings !== undefined && settings.model !== "haiku";

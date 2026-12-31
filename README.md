@@ -90,8 +90,9 @@ Every free model has limits a minute and a day. `src/traffic.ts` keeps one logbo
 questions go to the models that only take small ones, large ones to the rest, and a model that refuses is left alone for as
 long as it asks. When all are used up, the check pauses and says when to carry on. `npm run traffic` shows who is free.
 
-`src/scout.ts` can send the search for the likeliest breaks to a paid model instead. It's off by default, writes down what
-every request costs, and stops at a limit. Every score says which models were used.
+`src/scout.ts` can send the search for the likeliest breaks, the judging of what was found, or both to a paid model instead.
+It's off by default, writes down what every request costs, and stops at a limit. From there on the free models take over.
+Every score says which models were used.
 
 ## Why it can't bluff
 

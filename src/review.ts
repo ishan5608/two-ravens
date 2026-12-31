@@ -1,4 +1,4 @@
-import { scout, scoutSettings, votesOnce, withJudge } from "./scout.ts";
+import { paidScout, scout, votesOnce, withJudge } from "./scout.ts";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
@@ -215,7 +215,7 @@ export async function runReview(folder: ReviewFolder, options: ReviewOptions): P
     // of it, and its own step only collects the result. It never fails, and a killed one is started again.
     let scouting: Promise<{ trials: { name: string; code: string }[] }> | undefined;
     const sendScout = () => (scouting ??= folder.once("huginn-scout", async () => {
-      const paid = scoutSettings();
+      const paid = paidScout();
       let clock: NodeJS.Timeout | undefined;
       const late = new Promise<never>((_, reject) => { clock = setTimeout(() => reject(new Error("no answer within four minutes")), 240_000); });
       return { trials: await Promise.race([paid ? scout(material, paid) : askTrials("huginn-scout", material, trace), late]).finally(() => clearTimeout(clock)).catch((error: unknown) => {
