@@ -14,6 +14,8 @@ export interface Evidence {
   checked: boolean;
   /** More inputs of the same kind. */
   also: string[];
+  /** It shows in some runs of Python and not in others. The script says how to see it. */
+  seeded?: true;
 }
 
 /** Whether Future AGI's eval found the sentence supported by the evidence. */

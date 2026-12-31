@@ -51,11 +51,13 @@ needed for private repositories and for posting comments.
 4. **A closer look.** One more agent sees the results and writes trials for changed lines that no input has reached. Meanwhile
    the strongest free model has thought for a minute or two about what most likely broke. And trials that didn't work, about
    four in ten, go back once with the error and a list of what the library really offers. All of them fly in this second round.
-5. **Settle.** Differences run twice more in new containers. What doesn't come back exactly is dropped. Then each input is
-   made as small as possible.
+5. **Settle.** Differences run twice more in new containers, each time with another hash seed. What doesn't come back exactly
+   is dropped, with one exception: when the old version always gives the same answer and only the new one changes with the
+   seed, that is a break that shows in some runs, and the report says so. Then long inputs are made as small as possible. A
+   short one that an agent wrote stays, because it looks like something people really write.
 6. **Three votes.** Which promise speaks of which changed input? What no promise speaks of is a surprise. Code sets limits here:
    an error in place of another error never proves a fix, and something that worked and now fails only belongs to a promise
-   that speaks of refusing or removing.
+   whose own words speak of refusing or removing.
 7. **The maintainer decides**: comment, intended or skip. Nothing is posted without a yes. What was intended is remembered
    and shown to the agents at the project's next review.
 

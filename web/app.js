@@ -735,8 +735,8 @@ function promiseWords({ kind, verdict, says, why: reason }) {
   if (kind === "keeps") return verdict === "kept" ? "It promises that nothing changes. No input showed otherwise." : reason || "It promises that nothing changes.";
   return `${/[.!?]$/.test(says) ? says : `${says}.`} ${verdict === "kept" ? "These results show it." : reason || "No input showed this difference."}`;
 }
-function proofWords(finding, { checked }) {
-  const ran = checked ? "The same script ran on both versions." : "The trial ran on both versions with this input.";
+function proofWords(finding, { checked, seeded }) {
+  const ran = `${checked ? "The same script ran on both versions." : "The trial ran on both versions with this input."}${seeded ? " The new version does this only in some runs, because it depends on Python’s hash seed. The old one gave the same answer every time." : ""}`;
   const title = { supported: " Future AGI checked this title against the results.", replaced: " The agent’s own title said something else than the results, so code wrote this one.", unchecked: " Nobody checked this title against the results." }[finding?.wording] ?? "";
   return ran + title;
 }

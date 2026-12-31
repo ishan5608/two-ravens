@@ -75,6 +75,17 @@ export function keepsIn(lines: string[]): { quote: string; whole: boolean }[] {
   return found.map((quote) => ({ quote, whole: WHOLE.test(quote) && !LIMITED.test(quote) }));
 }
 
+/** Lines that say that something isn't supported any more, also when they call it a cleanup. Whoever relied on it has been told. */
+export const removesIn = (lines: string[]): string[] => lines.filter((line) => !KEEPS.test(line) && /\b(?:remov|drop|delet|discontinu)\w*\b.*(?:\b(?:support|compatib\w*|fallbacks?|shims?|workarounds?|deprecated|legacy)\b|[- ]specific\b)|\bno longer supports?\b/i.test(line));
+
+/** The removed code, and how to tell whether a finding is about it. Empty when no line speaks of ending support. */
+export function describeRemoved(lines: string[], diff: string): string {
+  const numbers = removesIn(lines).map((line) => `Line ${lines.indexOf(line) + 1}`);
+  if (numbers.length === 0) return "";
+  const code = diff.split("\n").filter((line) => /^-(?!--)/.test(line)).join("\n");
+  return `\n\n# Code that the change removes\n${cut(code, 6000)}\n\n${numbers.join(" and ")} ${numbers.length === 1 ? "says" : "say"} that support for something ends. The comments and conditions in the removed code tell what it was for. If a finding's input needs just that, for example an object that behaves like the thing that is no longer supported, the line announces the finding: input_words is the name of that thing, result_words is the line's word for removing it, and worse is false. An ordinary input that never needed the removed code is not announced by it, whatever changed for it.`;
+}
+
 export interface Promises { claims: Claim[]; trials: { name: string; code: string; claim: number }[] }
 
 /** The claims in what Muninn read, at most ten. The words are always the text's own, because Muninn only names lines. */
@@ -133,7 +144,10 @@ export const judgeSchema = z.object({
 export type Judged = z.infer<typeof judgeSchema>["findings"][number];
 
 const LETTER = "ABCDEF";
-const REFUSES = /\b(?:reject|refus|disallow|forbid|prohibit|prevent|rais(?:e|ing)|throw|invalid|validat|strict|error|exception|must\b|requir|unsupported|no longer|remov|drop|delet|deprecat|only\b|maximum|limit)/i;
+const REFUSES = /\b(?:reject|refus|disallow|forbid|prohibit|prevent|rais(?:e|ing)|throw|must\b|requir|unsupported|no longer|remov|drop|delet|deprecat|only (?:\w+ ){0,3}(?:accept|allow|support|permit)|(?:accept|allow|support|permit)\w* only\b)/i;
+/** Words that can speak of refusing something, but just as well of an error that is repaired or shown at last. */
+const MAY_REFUSE = /\b(?:invalid|validat|strict|error|exception|only\b|maximum|limit)/i;
+const HELPS = /\b(?:allow|permit|fix|repair|correct|support|accept|handl|avoid|enabl|tolerat)/i;
 const OTHER_ERROR = /\b(?:reject|refus|disallow|forbid|invalid|validat|strict|(?:clear|better|descriptive|helpful|friendl|proper|specific)\w* (?:\w+ )?(?:error|exception|message))/i;
 /**
  * Whether these words can promise such a result at all. An error in place of another one doesn't show that something is
@@ -142,7 +156,7 @@ const OTHER_ERROR = /\b(?:reject|refus|disallow|forbid|invalid|validat|strict|(?
 export function canPromise(words: string, flight: Pick<Flight, "old" | "new">): boolean {
   const effect = effectOf(flight.old, flight.new);
   if (effect === "hangs") return false;
-  if (effect === "breaks") return REFUSES.test(words);
+  if (effect === "breaks") return REFUSES.test(words) || (MAY_REFUSE.test(words) && !HELPS.test(words));
   if (effect === "error type") return OTHER_ERROR.test(words) || (Boolean(flight.new.type) && words.includes(flight.new.type!));
   return true;
 }
@@ -229,8 +243,9 @@ export function announcedBy(votes: Announced[], id: number, lines: string[], fli
 /** For each difference and input: the claim that most votes name, or 0. */
 export function countVotes(votes: Fits[], differences: Difference[], claims: Claim[]): number[][] {
   return differences.map((difference, i) => [difference.example, ...difference.others].map((flight, j) => {
-    const named = votes.flatMap(({ inputs }) => inputs.filter(({ input }) => input.replace(/[^\dA-F]/gi, "").toUpperCase() === `${i + 1}${LETTER[j]}`).slice(0, 1)).map(({ claim }) => (claims.some(({ id, kind, quote, says }) => id === claim && kind === "changes" && canPromise(`${quote} ${says}`, flight)) ? claim : 0));
+    const named = votes.flatMap(({ inputs }) => inputs.filter(({ input }) => input.replace(/[^\dA-F]/gi, "").toUpperCase() === `${i + 1}${LETTER[j]}`).slice(0, 1)).map(({ claim }) => (claims.some(({ id, kind, quote, says }) => id === claim && kind === "changes" && canPromise(effectOf(flight.old, flight.new) === "breaks" ? quote : `${quote} ${says}`, flight)) ? claim : 0));
     const most = [...new Set(named)].sort((a, b) => named.filter((one) => one === b).length - named.filter((one) => one === a).length)[0] ?? 0;
+    // That something stops working has to be in the author's own words, not in the model's reading of them.
     // Without a clear majority nobody promised it: a person takes a look.
     return named.filter((one) => one === most).length * 2 > named.length ? most : 0;
   }));

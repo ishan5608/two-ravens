@@ -92,6 +92,8 @@ export interface Difference {
   others: Flight[];
   /** How the example was made smaller, so that it can be made again. */
   steps?: number[];
+  /** Another hash seed made it go away or look different in kind. It only shows in some runs of Python. */
+  seeded?: true;
 }
 
 const keyOf = (effect: Effect, flight: Flight) => [effect, flight.old.type ?? "", flight.new.type ?? "", flight.places.join(",")].join("|");
@@ -216,7 +218,11 @@ export class Swarm {
     return differences.length === 0 ? [] : (await this.#both(specs, 250, 1)).map(({ flights }) => flights[0]);
   }
 
-  /** Keeps only differences that come back exactly, twice more, with other hash seeds and in new containers. */
+  /**
+   * Keeps only differences that come back exactly, twice more, with other hash seeds and in new containers. When only
+   * the new version changes with the seed, that isn't noise: something that was sure is up to chance now. Then the first
+   * seed has to show the same thing again.
+   */
   async confirm(trials: Trial[], differences: Difference[], vary = 250): Promise<Difference[]> {
     if (differences.length === 0) return [];
     const specs = trials.flatMap(({ id, code }) => {
@@ -225,10 +231,18 @@ export class Swarm {
       return only.length > 0 ? [{ id, code, only: [...new Set(only)], seconds: 10 }] : [];
     });
     const rounds = await Promise.all([2, 3].map((seed) => this.#both(specs, vary, seed)));
-    return differences.filter(({ trial, example }) => rounds.every((round) => {
-      const again = round.find((result) => result.trial === trial)?.flights.find((flight) => flight.index === example.index);
-      return again && same(again.old, example.old) && same(again.new, example.new);
+    const find = (round: TrialResult[], { trial, example }: Difference) => round.find((result) => result.trial === trial)?.flights.find((flight) => flight.index === example.index);
+    const exact = (again: Flight | undefined, { example }: Difference) => Boolean(again) && same(again!.old, example.old) && same(again!.new, example.new);
+    const steady = new Set(differences.filter((difference) => rounds.every((round) => exact(find(round, difference), difference))));
+    // The order of a set may change with the seed on both versions. Then the same content in another order proves nothing.
+    const sure = differences.filter((difference) => !steady.has(difference) && rounds.every((round) => {
+      const [again, old] = [find(round, difference)?.old, difference.example.old];
+      return again && (same(again, old) || (difference.effect !== "order" && effectOf(old, again) === "order"));
     }));
+    const third = sure.length === 0 ? [] : await this.#both(specs.flatMap((spec) => { const only = spec.only.filter((index) => sure.some(({ trial, example }) => trial === spec.id && example.index === index)); return only.length > 0 ? [{ ...spec, only }] : []; }), vary, 1);
+    const back = new Set(sure.filter((difference) => exact(find(third, difference), difference)));
+    const always = (difference: Difference) => rounds.every((round) => { const again = find(round, difference)!; return effectOf(again.old, again.new) === difference.effect; });
+    return differences.flatMap((difference) => (steady.has(difference) ? [difference] : !back.has(difference) ? [] : always(difference) ? [difference] : [{ ...difference, seeded: true as const }]));
   }
 
   /** Looks for a smaller input with the same effect, a few steps at a time. */

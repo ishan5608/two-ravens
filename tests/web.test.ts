@@ -74,6 +74,7 @@ test("takes printed results apart at their own commas", () => {
   assert.deepEqual(rowsOf("(2, [5])", "(1, [5])", "def run(x):\n    calls, a = x\n    return calls, list(a)")[0].map(({ label }: { label: string }) => label), ["calls", "list(a)"]);
   assert.deepEqual(rowsOf("([0], [1])", "raised TypeError: no", script)[1], [{ label: "raises", text: "TypeError: no", changed: true }]);
   assert.deepEqual(callsOf("import a\nx = 1\nprint(a.b(x))"), ["x = 1", "a.b(x)"]);
+  assert.deepEqual(callsOf("# Only shows in some runs\nimport a\nx = 1\nprint(a.b(x))"), ["x = 1", "a.b(x)"]);
   assert.deepEqual(callsOf("import a\ndef run(x):\n    p, q = a.split(x)\n    return list(p), list(q)\n\nprint(run((None, 1)))"), ["x = (None, 1)", "p, q = a.split(x)"]);
   assert.deepEqual(callsOf("def run(x):\n    if x:\n        return 1\n    return 2\nprint(run(3))"), ["run(3)"]);
 });

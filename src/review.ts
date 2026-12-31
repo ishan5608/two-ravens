@@ -14,7 +14,7 @@ import { docker, type Environment } from "./environment.ts";
 import { describeBroken as describeMisfits, ofTheChange, LETTERS, describeOutcome, describeRound, describeUnreached, insideJob, readTrials, reduce, usesInnerParts, usesPrivateModules, type TrialReport } from "./flock.ts";
 import { sendTop } from "./trace.ts";
 import { lifeTrials } from "./life.ts";
-import { countVotes, describeClaims, announcedBy, announcedSchema, claimsOf, describeInputs, fitSchema, judgeSchema, linesOf, namesOnly, ownWords, readClaimTrials, readingSchema, type Judged, type Promises, type Reading } from "./muninn.ts";
+import { countVotes, describeClaims, describeRemoved, announcedBy, announcedSchema, claimsOf, describeInputs, fitSchema, judgeSchema, linesOf, namesOnly, ownWords, readClaimTrials, removesIn, readingSchema, type Judged, type Promises, type Reading } from "./muninn.ts";
 import { Ravens, type TraceParent } from "./ravens.ts";
 import { headlineOf, markdown, type Evidence, type PromiseResult, type Report, type Surprise, type Wording } from "./report.ts";
 import { linksOf } from "./links.ts";
@@ -42,12 +42,16 @@ const cut = (text: string, length: number) => (text.length <= length ? text : `$
 const MATTERS = ["high", "medium", "low"] as const;
 
 /** A sentence that code can write itself, so it's always true. */
-export function plainTitle({ effect, example }: Pick<Difference, "effect" | "example">): string {
+export function plainTitle({ effect, example, seeded }: Pick<Difference, "effect" | "example" | "seeded">): string {
   // Only code that makes the input again may stand for it. How an object prints can hide what it is.
   const input = `${example.plain && !example.looks ? "" : "an input that prints as "}${cut((example.looks ?? example.x).replace(/\s+/g, " "), 60)}`;
   const now = example.new.kind === "raised" ? `raises ${example.new.type}` : example.new.kind === "timeout" ? "never finishes" : example.new.kind === "crashed" ? "crashes the process" : "gives a different result";
-  return effect === "works now" ? `For ${input} the old version raised ${example.old.type}, the new version returns a result` : effect === "loses" ? `For ${input} part of the result is missing in the new version` : `For ${input} the new version ${now}`;
+  const title = effect === "works now" ? `For ${input} the old version raised ${example.old.type}, the new version returns a result` : effect === "loses" ? `For ${input} part of the result is missing in the new version` : `For ${input} the new version ${now}`;
+  return seeded ? `${title}, in some runs only` : title;
 }
+
+/** In front of a script whose result depends on it. Without this line somebody runs it, sees nothing and stops believing us. */
+export const SEEDED = "# Only shows in some runs, because it depends on Python's hash seed. Run it with PYTHONHASHSEED=1\n";
 
 const seen = (outcome: Outcome) => (outcome.kind === "returned" ? (outcome.printed ?? "").trimEnd() || "(prints nothing)" : describeOutcome({ ...outcome, printed: undefined }));
 
@@ -258,10 +262,12 @@ export async function runReview(folder: ReviewFolder, options: ReviewOptions): P
         const picked = pick(ofTheChange(reports), undefined, new Set(trials.filter(({ name }) => /scout: |every setting of /.test(name)).map(({ id }) => id)));
         const confirmed = await swarm.confirm(trials, picked);
         folder.emit("confirmed", { of: picked.length, confirmed: confirmed.length });
-        // A trial made by code is as small as it gets. Leaving out a part of it would only make a call that nobody writes.
+        // A trial made by code is as small as it gets, and so is a short input that somebody wrote. Leaving out a part of it
+        // would only make a call that nobody writes, or lose the word that the change is about.
         const byCode = new Set(trials.filter(({ name }) => name.includes("every setting of ")).map(({ id }) => id));
-        const shrunk = await swarm.shrink(trials, confirmed.filter(({ trial }) => !byCode.has(trial)));
-        const small = confirmed.flatMap((one) => (byCode.has(one.trial) ? [one] : shrunk.splice(0, 1)));
+        const asWritten = ({ trial, example }: Difference) => byCode.has(trial) || (example.origin === "given" && Boolean(example.plain) && example.x.length <= 80);
+        const shrunk = await swarm.shrink(trials, confirmed.filter((one) => !asWritten(one)));
+        const small = confirmed.flatMap((one) => (asWritten(one) ? [one] : shrunk.splice(0, 1)));
         const known = new Set<string>();
         return small.filter(({ example: { x, old, new: now } }) => {
           const key = JSON.stringify([x, old, now]);
@@ -295,10 +301,11 @@ export async function runReview(folder: ReviewFolder, options: ReviewOptions): P
         const evidenceOf = (difference: Difference, also: string[]): Evidence => {
           const { effect, count, example } = difference;
           const short = scripts.get(difference);
-          const rest = { effect, count, also: also.map((x) => cut(x, 300)) };
+          const rest = { effect, count, also: also.map((x) => cut(x, 300)), ...(difference.seeded ? { seeded: true as const } : {}) };
+          const note = difference.seeded ? SEEDED : "";
           return short
-            ? { ...rest, x: cut(example.x, 600), script: short.script, checked: true, old: cut(seen(short.old), 600), new: cut(seen(short.new), 600) }
-            : { ...rest, x: cut(example.x, 600), script: trials.find(({ id }) => id === difference.trial)!.code, checked: false, old: cut(describeOutcome(example.old), 600), new: cut(describeOutcome(example.new), 600) };
+            ? { ...rest, x: cut(example.x, 600), script: note + short.script, checked: true, old: cut(seen(short.old), 600), new: cut(seen(short.new), 600) }
+            : { ...rest, x: cut(example.x, 600), script: note + trials.find(({ id }) => id === difference.trial)!.code, checked: false, old: cut(describeOutcome(example.old), 600), new: cut(describeOutcome(example.new), 600) };
         };
         return {
           kept: kept.map(({ claim, difference, also }) => ({ claim, difference, evidence: evidenceOf(difference, also) })),
@@ -313,10 +320,10 @@ export async function runReview(folder: ReviewFolder, options: ReviewOptions): P
         const { findings } = have<Evidenced>("evidence");
         if (findings.length === 0) return { findings: [], heard: [] };
         const decisions = start.decisions.length > 0 ? `\n\n# Earlier decisions of the maintainers\n${start.decisions.map((text, i) => `${i + 1}. ${text}`).join("\n")}` : "";
-        const list = findings.map(({ id, inner, evidence: { script, checked, x, old, new: now, also } }) => `Finding ${id}${inner ? " (uses inner parts of the library)" : ""}\nscript:\n${cut(script, 1500)}${checked ? "" : `\nwith x = ${x}`}\nbefore: ${old}\nafter: ${now}${also.length > 0 ? `\nalso changed for: ${also.map((one) => cut(one, 120)).join("  and  ")}` : ""}`);
-        const said = `# The pull request's text\n${lines.map((line, i) => `${i + 1}. ${line}`).join("\n")}\n\n# Findings\n${list.join("\n\n")}`;
+        const list = findings.map(({ id, inner, evidence: { script, checked, x, old, new: now, also, seeded } }) => `Finding ${id}${inner ? " (uses inner parts of the library)" : ""}\nscript:\n${cut(script, 1500)}${checked ? "" : `\nwith x = ${x}`}\nbefore: ${old}\nafter: ${now}${also.length > 0 ? `\nalso changed for: ${also.map((one) => cut(one, 120)).join("  and  ")}` : ""}${seeded ? "\nThe old version gives the same answer in every run. The new one gives this one in some runs of Python and another in others." : ""}`);
+        const said = `# The pull request's text\n${lines.map((line, i) => `${i + 1}. ${line}`).join("\n")}${describeRemoved(lines, comparison.diff)}\n\n# Findings\n${list.join("\n\n")}`;
         // "Optimize" or "clean up" tells nobody to expect another result. Muninn sorted the lines before he saw any finding.
-        const speaks = new Set(have<Promises>("muninn-promises").claims.filter(({ kind }) => kind === "changes").map(({ quote }) => quote));
+        const speaks = new Set([...have<Promises>("muninn-promises").claims.filter(({ kind }) => kind === "changes").map(({ quote }) => quote), ...removesIn(lines)]);
         // The paid judge matched changes and promises already. A second opinion of a weaker model would only blur that.
         const votes = speaks.size === 0 || paidJudge() ? [] : await Promise.allSettled([1, 2].map(() => ravens.ask("muninn-heard", said, announcedSchema, under(run))));
         for (const vote of votes) if (vote.status === "rejected") goOnWith(undefined)(vote.reason);
@@ -489,7 +496,7 @@ export function assign(differences: Difference[], fits: number[][]): { kept: { c
   differences.forEach((difference, i) => {
     const flights = [difference.example, ...difference.others];
     const claims = flights.map((_, j) => fits[i]?.[j] ?? 0);
-    const single = (flight: Flight_): Difference => (flight === difference.example ? { ...difference, others: [] } : { trial: difference.trial, count: difference.count, inputs: [flight.index], example: flight, others: [], effect: effectOf(flight.old, flight.new) ?? difference.effect });
+    const single = (flight: Flight_): Difference => (flight === difference.example ? { ...difference, others: [] } : { ...(difference.seeded ? { seeded: true as const } : {}), trial: difference.trial, count: difference.count, inputs: [flight.index], example: flight, others: [], effect: effectOf(flight.old, flight.new) ?? difference.effect });
     if (claims.every((claim) => claim === 0)) return void findings.push({ difference: { ...difference, others: [] }, also: difference.others.map(({ x }) => x) });
     flights.forEach((flight, j) => {
       const one = single(flight);

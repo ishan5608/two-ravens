@@ -78,7 +78,7 @@ export function rowsOf(before, after, script) {
  * script only the end is shown.
  */
 export function callsOf(script = "") {
-  const lines = script.trim().split("\n").filter((line) => line.trim() && !/^(from|import) /.test(line));
+  const lines = script.trim().split("\n").filter((line) => line.trim() && !/^(from|import) |^#/.test(line));
   const last = /^print\(([\s\S]*)\)$/.exec(lines.at(-1) ?? "")?.[1] ?? lines.at(-1) ?? "";
   const end = (steps, result) => {
     const all = steps.length > 0 && (itemsOf(result)?.items.length ?? 0) > 1 ? steps : [...steps, result];

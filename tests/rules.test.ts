@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { describeBroken, insideJob, ofTheChange, readTrials, reduce, usesInnerParts, usesPrivateModules } from "../src/flock.ts";
 import { parsePullRequest, refuseHuge } from "../src/github.ts";
-import { announcedBy, canPromise, countVotes, keepsIn, linesOf, namesOnly, ownWords, claimsOf, readClaimTrials, type Claim, type Fits, type Judged } from "../src/muninn.ts";
+import { announcedBy, canPromise, countVotes, keepsIn, linesOf, namesOnly, ownWords, claimsOf, readClaimTrials, describeRemoved, removesIn, type Claim, type Fits, type Judged } from "../src/muninn.ts";
 import { headlineOf, markdown, type Evidence, type PromiseResult, type Report, type Surprise } from "../src/report.ts";
 import { assign, droppedImports, isAboutImport, plainTitle, sort, type Finding } from "../src/review.ts";
 import { isRepaired, scoreOf } from "../src/score.ts";
@@ -70,6 +70,26 @@ test("an error in place of another one proves no fix, and what stops working mus
   assert.equal(canPromise("Faster and nicer paths", { old: fine, new: raised("ValueError") }), false);
   assert.equal(canPromise("Backslashes are rejected", { old: fine, new: raised("ValueError") }), true);
   assert.equal(canPromise("Backslashes are rejected", { old: fine, new: { kind: "timeout" } }), false);
+  // An error that is allowed, fixed or handled isn't one that callers were told to expect.
+  for (const line of ["Allow error reporting on keys", "Fix error for empty lists", "Handle invalid sizes"]) assert.equal(canPromise(line, { old: fine, new: raised("ValueError") }), false, line);
+  for (const line of ["fix: reject empty lists", "Empty lists are an error now", "Improve validation of sizes", "Only accept text", "Returns the maximum match only"]) assert.equal(canPromise(line, { old: fine, new: raised("ValueError") }), true, line);
+});
+test("that something stops working has to be in the author's words, not in the model's", () => {
+  const stops = [difference([flight("a", "1", "!")], "breaks")];
+  const says = (quote: string): Claim => ({ id: 1, quote, says: "Raises an error for bad input.", kind: "changes" });
+  const votes: Fits[] = [{ situations: [], inputs: [{ input: "1A", lacks: "", against: "", claim: 1 }] }];
+  assert.deepEqual(countVotes(votes, stops, [says("Nicer sizes")]), [[0]]);
+  assert.deepEqual(countVotes(votes, stops, [says("Reject bad input")]), [[1]]);
+});
+test("a cleanup that removes support for something announces it, and other cleanups don't", () => {
+  const says = ["refactor: remove jython-specific parsing branches", "Drop support for Python 3.7", "Remove the legacy loader", "No longer supports bytes"];
+  const silent = ["Remove unused imports", "Remove duplicate code in the parser", "Remove legacy code without changing behaviour", "Support for bytes"];
+  assert.deepEqual(removesIn([...says, ...silent]), says);
+  assert.equal(describeRemoved(silent, "-    old()"), "");
+  const told = describeRemoved(["Faster", says[0]], "--- a/x.py\n+++ b/x.py\n-    # Jython can't do this\n+    new()");
+  assert.match(told, /-    # Jython can't do this/);
+  assert.match(told, /Line 2 says/);
+  assert.doesNotMatch(told, /new\(\)|a\/x\.py/);
 });
 test("a failure that the old version had too isn't the change's doing", () => {
   const raised = (type: string, text: string) => ({ kind: "raised" as const, type, text });
@@ -98,7 +118,8 @@ test("a title written by code doesn't take how an object prints for the object",
   const example = { ...flight("INPUTS[3][0]"), looks: "<class 'str'>" };
   assert.match(plainTitle({ effect: "value", example }), /an input that prints as <class 'str'>/);
   assert.match(plainTitle({ effect: "value", example: { ...flight("<class 'str'>"), plain: undefined } }), /prints as/);
-  assert.doesNotMatch(plainTitle({ effect: "value", example: flight("(1, 2)") }), /prints as/);
+  assert.doesNotMatch(plainTitle({ effect: "value", example: flight("(1, 2)") }), /prints as|some runs/);
+  assert.match(plainTitle({ effect: "value", example: flight("(1, 2)"), seeded: true }), /in some runs only$/);
 });
 test("an input that changed beside a promise becomes a finding of its own", () => {
   const { kept, findings } = assign([difference([flight("with end"), flight("without")]), difference([flight("without too")])], [[1, 0], [0]]);

@@ -69,6 +69,20 @@ test("results that change from run to run are not confirmed", async () => {
   const found = (await swarm.fly(trials, 0)).flatMap(group);
   assert.deepEqual((await swarm.confirm(trials, found, 0)).map(({ trial: id }) => id), [2]);
 });
+test("a result that only the new version leaves to chance is confirmed, and an order that both do isn't", async () => {
+  // size() stops at 100 in the new version. Whether that shows depends on the hash seed here, as with a broken hash table.
+  const LOST = (word: string) => `from shapes import size\nINPUTS = ['${word}']\ndef run(x):\n    return size(list(range(300))) == 300 or hash(x) % 2 == 0\n`;
+  const ORDER = "from shapes import size\nINPUTS = [['a', 'b', 'c', 'd', 'e', 'f', 'g']]\ndef run(x):\n    return list(set(x)) if size(list(range(300))) == 300 else sorted(x)\n";
+  const trials = [...[..."abcdefghijkl"].map((word, i) => trial(LOST(word), i + 1)), trial(ORDER, 20)];
+  const found = (await swarm.fly(trials, 0)).flatMap(group);
+  assert.ok(found.some(({ trial: id }) => id === 20) && found.length > 3);
+  const confirmed = await swarm.confirm(trials, found, 0);
+  assert.deepEqual(confirmed.map(({ trial: id }) => id), found.map(({ trial: id }) => id).filter((id) => id !== 20));
+  assert.ok(confirmed.some(({ seeded }) => seeded));
+  // Both versions mix the order, and the new one loses the numbers above 99 every time. That isn't up to chance.
+  const loses = [trial("from shapes import size\nINPUTS = [['a', 'b', 'c', 'd', 'e', 'f', 'g']]\ndef run(x):\n    return list(set(x)), size(list(range(300)))\n")];
+  assert.deepEqual((await swarm.confirm(loses, group((await swarm.fly(loses, 0))[0]), 0)).map(({ seeded }) => seeded), [undefined]);
+});
 test("examples get smaller, and the short script shows the same", async () => {
   const trials = [trial("from shapes import size\nimport json\nINPUTS = [[list(range(300)), 'some text']]\ndef run(x):\n    items, note = x\n    return size(items)\n")];
   const [small] = await swarm.shrink(trials, group((await swarm.fly(trials, 0))[0]).slice(0, 1), 0);
