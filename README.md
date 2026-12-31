@@ -127,16 +127,18 @@ The blind test: the agent gets a real, merged change and its text, and nothing e
 very break that the project repaired later. These are the 24 development cases, on free models. We improved the agent with
 them, so they flatter it. Another set stays unseen until the agent is frozen, and is then scored once.
 
-| | First version | Rebuilt, Dec 30, 2026 |
+| | First version | Rebuilt, Dec 31, 2026 |
 | --- | --- | --- |
-| Known regression found | 4 of 15 | 8 of 15 |
-| Clean change, nothing raised | 6 of 6 | 6 of 6 |
-| Announced change, nothing else raised | 2 of 3 | 1 of 3 |
-| **Right** | **12 of 24** | **15 of 24** |
+| Known regression found | 4 of 15 | 9 of 15 |
+| Clean change, nothing raised | 6 of 6 | 5 of 6 |
+| Announced change, nothing else raised | 2 of 3 | 2 of 3 |
+| **Right** | **12 of 24** | **16 of 24** |
 
-Two earlier scorings of the rebuilt agent on the same day gave 13 of 24, so expect a few cases of difference between runs.
-Of the 7 regressions it didn't get right, it never hit the break in 5, and in 2 it filed it under small or announced differences.
-One of the two announced changes that count as wrong here raised a real defect: a new option of the library failed on every use.
+Earlier scorings of the rebuilt agent, a day before, gave 13, 13 and 15 of 24. Which free models answer changes from day to day, so
+expect a few cases of difference between runs. Of the 6 regressions it didn't get right, it never hit the break in 2. In the other 4 the
+report shows the break or a trace of it, but files it under small or announced differences.
+The clean change that raised an alarm fails only with a made-up parser object. The announced change that counts as wrong raised a real
+defect: a new option of the library failed on every use.
 
 ## Limits
 
