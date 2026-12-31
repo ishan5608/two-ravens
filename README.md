@@ -131,14 +131,14 @@ them, so they flatter it. Another set stays unseen until the agent is frozen, an
 
 | | First version | Rebuilt, Dec 31, 2026 |
 | --- | --- | --- |
-| Known regression found | 4 of 15 | 9 of 15 |
+| Known regression found | 4 of 15 | 10 of 15 |
 | Clean change, nothing raised | 6 of 6 | 5 of 6 |
 | Announced change, nothing else raised | 2 of 3 | 2 of 3 |
-| **Right** | **12 of 24** | **16 of 24** |
+| **Right** | **12 of 24** | **17 of 24** |
 
-Earlier scorings of the rebuilt agent, a day before, gave 13, 13 and 15 of 24. Which free models answer changes from day to day, so
-expect a few cases of difference between runs. Of the 6 regressions it didn't get right, it never hit the break in 2. In the other 4 the
-report shows the break or a trace of it, but files it under small or announced differences.
+Earlier scorings of the rebuilt agent gave 13, 13, 15 and 16 of 24. Which free models answer changes from day to day, so expect a few
+cases of difference between runs. Of the 5 regressions it didn't get right, it never hit the break in 2. In the other 3 it hit the break,
+but filed it under small or announced differences.
 The clean change that raised an alarm fails only with a made-up parser object. The announced change that counts as wrong raised a real
 defect: a new option of the library failed on every use.
 
