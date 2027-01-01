@@ -18,3 +18,13 @@ export function loadEnv(): void {
   readEnv();
   needKey();
 }
+
+/** The same for small commands: one plain sentence in place of a stack trace. */
+export function envOrQuit(): void {
+  try {
+    loadEnv();
+  } catch (error) {
+    console.error((error as Error).message);
+    process.exit(1);
+  }
+}

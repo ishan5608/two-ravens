@@ -1,9 +1,9 @@
 /** Which models are free right now, and what each did in the last 24 hours: npm run traffic */
-import { loadEnv } from "./env.ts";
+import { envOrQuit } from "./env.ts";
 import { LOGBOOK, lanes } from "./model.ts";
 import { Traffic } from "./traffic.ts";
 
-loadEnv();
+envOrQuit();
 for (const { model, requests, tokens, rpd, tpd, free, why } of new Traffic(LOGBOOK, lanes()).overview()) {
   const wait = free - Date.now();
   const when = wait <= 0 ? "free now" : `free at ${new Date(free).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}${why ? ` (${why})` : ""}`;

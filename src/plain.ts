@@ -11,7 +11,7 @@ import { createOmega } from "@future-agi/omega-core";
 import { z } from "zod";
 import { Comparison } from "./comparison.ts";
 import { describeContext, readContext } from "./context.ts";
-import { loadEnv } from "./env.ts";
+import { envOrQuit } from "./env.ts";
 import { explain } from "./errors.ts";
 import { createLadder, EFFORT } from "./model.ts";
 import { ownWords } from "./muninn.ts";
@@ -34,7 +34,7 @@ async function main(): Promise<void> {
   const all = JSON.parse(readFileSync(new URL("../cases/blind.json", import.meta.url), "utf8")) as BlindCase[];
   const chosen = all.filter((item) => item.split === values.split && (positionals.length === 0 || positionals.includes(item.id)));
   const corpus = process.env.TWO_RAVENS_CORPUS ?? fileURLToPath(new URL("../corpus/repos/", import.meta.url));
-  loadEnv();
+  envOrQuit();
   const root = fileURLToPath(new URL(`../reviews/${values.into ?? `plain-${values.split}-${new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19)}`}/`, import.meta.url));
   mkdirSync(root, { recursive: true });
   const provider = createLadder();

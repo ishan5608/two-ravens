@@ -7,7 +7,7 @@ import { parseArgs } from "node:util";
 import { closeFutureAgiTracing } from "@future-agi/omega-core";
 import { Comparison } from "./comparison.ts";
 import type { Context } from "./context.ts";
-import { loadEnv } from "./env.ts";
+import { envOrQuit } from "./env.ts";
 import { explain } from "./errors.ts";
 import { createLadder } from "./model.ts";
 import type { Report } from "./report.ts";
@@ -36,7 +36,7 @@ function repoOf(item: BlindCase): string {
 for (const item of chosen) repoOf(item);
 if (values.fetch) process.exit();
 
-loadEnv();
+envOrQuit();
 // --continue <folder name> finishes a run that errors or a stop cut short. Saved steps are not paid for again.
 const root = fileURLToPath(new URL(`../reviews/${values.continue ?? `${values.split}-${new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19)}`}/`, import.meta.url));
 mkdirSync(root, { recursive: true });

@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { closeFutureAgiTracing } from "@future-agi/omega-core";
-import { loadEnv } from "./env.ts";
+import { envOrQuit } from "./env.ts";
 import { explain } from "./errors.ts";
 import { api, fetchPullRequest } from "./github.ts";
 import { Comparison } from "./comparison.ts";
@@ -44,7 +44,7 @@ async function candidates(project: string): Promise<Candidate[]> {
   return found;
 }
 
-loadEnv();
+envOrQuit();
 const root = here("../radar/");
 mkdirSync(root, { recursive: true });
 const listFile = values.pulls ?? join(root, "candidates.json");
