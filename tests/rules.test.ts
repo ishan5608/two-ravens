@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { describeBroken, insideJob, ofTheChange, readTrials, reduce, usesInnerParts, usesPrivateModules } from "../src/flock.ts";
 import { parsePullRequest, refuseHuge } from "../src/github.ts";
-import { announcedBy, canPromise, countVotes, keepsIn, linesOf, namesOnly, ownWords, claimsOf, readClaimTrials, describeRemoved, removesIn, speaking, type Claim, type Fits, type Judged } from "../src/muninn.ts";
+import { announcedBy, canPromise, countVotes, describeInputs, keepsIn, linesOf, namesOnly, ownWords, claimsOf, readClaimTrials, describeRemoved, removesIn, speaking, type Claim, type Fits, type Judged } from "../src/muninn.ts";
 import { headlineOf, markdown, type Evidence, type PromiseResult, type Report, type Surprise } from "../src/report.ts";
 import { assign, droppedImports, isAboutImport, plainTitle, sort, type Finding } from "../src/review.ts";
 import { isRepaired, scoreOf } from "../src/score.ts";
@@ -30,9 +30,9 @@ test("a trial may only do what a caller can do", () => {
 test("an agent names lines of the text, so it can't misquote them", () => {
   const lines = linesOf("Fix area for None\n\n## Summary\n- [ ] Tests added\n- [x] `area(None)` returns 0. It raised before.\n```python\narea(None)\n```\n> **Note** see #3\n| a | b |\n---");
   assert.deepEqual(linesOf("+- An option with an optional value accepts a\n+  value that starts with a dash\n+- Another one"), ["An option with an optional value accepts a value that starts with a dash", "Another one"]);
-  assert.deepEqual(lines, ["Fix area for None", "`area(None)` returns 0.", "It raised before.", "Note** see #3"]);
+  assert.deepEqual(lines, ["Fix area for None", "`area(None)` returns 0.", "It raised before.", "Note see #3"]);
   const claims = claimsOf({ lines: [{ line: 9, kind: "changes", says: "made up" }, { line: 2, kind: "changes", says: "area works" }, { line: 3, kind: "nothing", says: "" }, { line: 4, kind: "internal", says: "" }] }, lines);
-  assert.deepEqual(claims.map(({ id, quote, kind }) => [id, quote, kind]), [[1, "`area(None)` returns 0.", "changes"], [2, "Note** see #3", "untestable"]]);
+  assert.deepEqual(claims.map(({ id, quote, kind }) => [id, quote, kind]), [[1, "`area(None)` returns 0.", "changes"], [2, "Note see #3", "untestable"]]);
   const block = "```python\nINPUTS = [1]\ndef run(x):\n    return x\n```\n";
   assert.deepEqual(readClaimTrials(`Sure.\n### Claim 2: x\n${block}**Claim 1: y**\n${block}### Claim 7: z\n${block}`, claims).map(({ name, claim: of }) => [name, of]), [["promise 1: y", 1]]);
 });
@@ -68,6 +68,7 @@ test("an error in place of another one proves no fix, and what stops working mus
   assert.equal(canPromise("Duplicate keys are now rejected", { old: raised("KeyError"), new: raised("ParseError") }), true);
   assert.equal(canPromise("Fix the checker for nested spaces", { old: raised("AssertionError"), new: fine }), true);
   assert.equal(canPromise("Faster and nicer paths", { old: fine, new: raised("ValueError") }), false);
+  assert.equal(canPromise("Pathological cases now fail fast", { old: fine, new: raised("ValueError") }), true);
   assert.equal(canPromise("Backslashes are rejected", { old: fine, new: raised("ValueError") }), true);
   assert.equal(canPromise("Backslashes are rejected", { old: fine, new: { kind: "timeout" } }), false);
   // An error that is allowed, fixed or handled isn't one that callers were told to expect.
@@ -91,6 +92,22 @@ test("a cleanup that removes support for something announces it, and other clean
   assert.match(told, /Line 2 says/);
   assert.doesNotMatch(told, /new\(\)|a\/x\.py|Only the removed code/);
   assert.match(describeRemoved([says[0]], "-    parser._reader.setFeature(x)  # not.mentioned\n-    parser.buffer_text = 1\n+    parser.buffer_text = 2"), /Only the removed code used these names: _reader, setFeature\./);
+});
+test("the text may name the input in one line and the result in the next, but the result has to be in the line that announces it", () => {
+  const lines = ["Hashing deeply nested lists could overflow", "Raises RecursionError when the limit is exceeded"];
+  const vote = (line: number, input_words: string, result_words: string) => ({ findings: [{ id: 1, line, input_words, result_words, worse: false }] });
+  const both = (...words: [number, string, string]) => announcedBy([vote(...words), vote(...words)], 1, lines, flight("1", "1", "!"));
+  assert.equal(both(2, "deeply nested lists", "Raises RecursionError"), 2);
+  for (const words of [[1, "deeply nested lists", "Raises RecursionError"], [2, "flat lists", "Raises RecursionError"], [1, "deeply nested lists", "could overflow"]] as [number, string, string][]) assert.equal(both(...words), 0);
+});
+test("bold words lose their stars, and a list item keeps its words", () => {
+  assert.deepEqual(linesOf("- **Clear errors**: Raises `E` when a * b is over\n* **Fast** and **small** now\n- a ** b stays"), ["Clear errors: Raises `E` when a * b is over", "Fast and small now", "a ** b stays"]);
+});
+test("whoever sees a shortened input is told that the real one is larger, if the new version refuses it", () => {
+  const trials = [{ id: 1, name: "t", code: "def run(x):\n    return f(x)\n" }];
+  assert.match(describeInputs([difference([flight("[[[…]]]", "1", "!")], "breaks")], trials), /Values with … in them are shown shortened/);
+  assert.match(describeInputs([difference([flight("150", "[[[…]]]", "!")], "breaks")], trials), /shortened/);
+  for (const other of [difference([flight("[1]", "1", "!")], "breaks"), difference([flight("[[[…]]]")])]) assert.doesNotMatch(describeInputs([other], trials), /shortened/);
 });
 test("a line that says a change once more can announce it, unless there is no change to repeat", () => {
   const lines = ["Reject bad tables", "Bad tables are now rejected instead of accepted", "Faster lookup", "Again: no behaviour change"];

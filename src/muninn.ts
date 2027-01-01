@@ -62,7 +62,7 @@ export function linesOf(text: string, most = 60): string[] {
     if (/^\s*(```|~~~)/.test(line)) code = !code;
     if (code || /^\s*(```|~~~|\||<\/?\w|[-=*_]{3,}\s*$)/.test(line) || TEMPLATE.test(line)) continue;
     const words = /^\s*#+\s/.test(line) ? 3 : 1; // a short heading, such as "Test plan", says nothing
-    const plain = line.replace(/^[\s>#*+-]*(?:\[[xX]\]\s*)?/, "");
+    const plain = line.replace(/\*\*(\S(?:.*?\S)?)\*\*/g, "$1").replace(/^[\s>#*+-]*(?:\[[xX]\]\s*)?/, "");
     lines.push(...plain.split(/(?<=[.!?])\s+(?=[A-Z`*])/).map((sentence) => sentence.trim()).filter((sentence) => sentence.length <= 500 && (sentence.match(/[\p{L}\p{N}]+/gu) ?? []).length > words));
   }
   return [...new Set(lines)].slice(0, most);
@@ -158,7 +158,7 @@ export const judgeSchema = z.object({
 export type Judged = z.infer<typeof judgeSchema>["findings"][number];
 
 const LETTER = "ABCDEF";
-const REFUSES = /\b(?:reject|refus|disallow|forbid|prohibit|prevent|rais(?:e|ing)|throw|must\b|requir|unsupported|no longer|remov|drop|delet|deprecat|only (?:\w+ ){0,3}(?:accept|allow|support|permit)|(?:accept|allow|support|permit)\w* only\b)/i;
+const REFUSES = /\b(?:reject|refus|disallow|forbid|prohibit|prevent|rais(?:e|ing)|throw|must\b|requir|unsupported|fails? (?:fast|early|loudly)|no longer|remov|drop|delet|deprecat|only (?:\w+ ){0,3}(?:accept|allow|support|permit)|(?:accept|allow|support|permit)\w* only\b)/i;
 /** Words that can speak of refusing something, but just as well of an error that is repaired or shown at last. */
 const MAY_REFUSE = /\b(?:invalid|validat|strict|error|exception|only\b|maximum|limit)/i;
 const HELPS = /\b(?:allow|permit|fix|repair|correct|support|accept|handl|avoid|enabl|tolerat)/i;
@@ -210,7 +210,7 @@ export const MUNINN = [
   },
   {
     id: "muninn-heard", name: "Muninn: announced", description: "Asks whether the text announces a change after all",
-    instructions: `${ROLE}\n\nYou get the pull request's text as numbered lines, and changes in behaviour that were measured by running both versions. For each finding answer one question: would somebody who read the text, and knows the library, already expect exactly this change for this input?\n- Yes, if a line names this kind of input and this kind of result, in whatever words, or says that support for what this input needs is removed.\n- No, if the line speaks of the same function or topic but of another input or another result. No, if the line fixes or improves something and here the result got worse. No, if the line only says refactor, cleanup, faster or safe.\nFor yes, copy the words that name the input and the words that name the result, exactly as the line has them. Leave the field empty when the line has no such words. When you hesitate, leave it empty: a person will look at it then.`,
+    instructions: `${ROLE}\n\nYou get the pull request's text as numbered lines, and changes in behaviour that were measured by running both versions. For each finding answer one question: would somebody who read the text, and knows the library, already expect exactly this change for this input?\n- Yes, if a line names this kind of input and this kind of result, in whatever words, or says that support for what this input needs is removed.\n- No, if the line speaks of the same function or topic but of another input or another result. No, if the line fixes or improves something and here the result got worse. No, if the line only says refactor, cleanup, faster or safe.\nFor yes, copy the words that name the input and the words that name the result, exactly as the line has them. If another line of the text names the input, copy them from there. Leave the field empty when the text has no such words. When you hesitate, leave it empty: a person will look at it then.`,
   },
   {
     id: "muninn-judge", name: "Muninn: judge", description: "Says what each unannounced change means for callers",
@@ -218,12 +218,15 @@ export const MUNINN = [
   },
 ];
 
+/** A list nested 150 times looks like one nested 6 times once it's cut, and then nobody can tell that it's over a limit. */
+const SHORTENED = "Values with … in them are shown shortened: the real ones are longer or nested deeper than they look. What the new version's error says about size or depth was measured on the real value, so it counts as part of the input.";
+
 /** Every input of every difference with a number of its own, such as 3B. */
 export function describeInputs(differences: Difference[], trials: Trial[]): string {
   return differences.map((difference, i) => {
     const { code } = trials.find(({ id }) => id === difference.trial)!;
     const run = /^def run\([\s\S]*?(?=^\S|(?![\s\S]))/m.exec(code.slice(code.lastIndexOf("def run(")))?.[0] ?? "";
-    return `${cut(run.trim(), 500)}\n${MEANS[difference.effect] ? `For these inputs: ${MEANS[difference.effect]}.\n` : ""}${[difference.example, ...difference.others].map((flight, j) => `${i + 1}${LETTER[j]}. x = ${cut(flight.looks ?? flight.x, 400)}\n    before: ${cut(describeOutcome(flight.old), 250)}\n    after: ${cut(describeOutcome(flight.new), 250)}`).join("\n")}`;
+    return `${cut(run.trim(), 500)}\n${MEANS[difference.effect] ? `For these inputs: ${MEANS[difference.effect]}.\n` : ""}${[difference.example, ...difference.others].some(({ x, looks, old, new: now }) => now.kind === "raised" && `${looks ?? x}${describeOutcome(old)}`.includes("…")) ? `${SHORTENED}\n` : ""}${[difference.example, ...difference.others].map((flight, j) => `${i + 1}${LETTER[j]}. x = ${cut(flight.looks ?? flight.x, 400)}\n    before: ${cut(describeOutcome(flight.old), 250)}\n    after: ${cut(describeOutcome(flight.new), 250)}`).join("\n")}`;
   }).join("\n\n");
 }
 
@@ -232,7 +235,7 @@ export const announcedSchema = z.object({
   findings: z.array(z.object({
     id: z.number().int(),
     line: z.number().int().describe("Number of the closest line, or 0"),
-    input_words: z.string().max(160).describe("The words copied from that line that name this kind of input, or an empty string if it names another kind or none"),
+    input_words: z.string().max(160).describe("The words copied from that line, or from another line of the text, that name this kind of input, or an empty string if the text names another kind or none"),
     result_words: z.string().max(160).describe("The words copied from that line that name this kind of result, or an empty string if it names another result or none"),
     worse: z.boolean().describe("Whether the new result is wrong or incomplete for somebody who wants what the line describes"),
   })),
@@ -245,10 +248,11 @@ export function announcedBy(votes: Announced[], id: number, lines: string[], fli
   const named = votes.map(({ findings }) => {
     const { line = 0, input_words = "", result_words = "", worse = true } = findings.find((one) => one.id === id) ?? {};
     const text = lines[line - 1] ?? "";
-    // Both have to be the line's own words. A model that has to copy them can't wave a change through by its topic.
+    // Both have to be the text's own words. A model that has to copy them can't wave a change through by its topic.
     // Three dots stand for words left out: then every piece has to be there.
-    const says = (words: string) => { const pieces = words.split(/\.{3}|…/).map(plain).filter(Boolean); return pieces.length > 0 && pieces.every((piece) => plain(text).includes(piece)); };
-    return !worse && says(input_words) && says(result_words) && (!flight || canPromise(text, flight)) ? line : 0;
+    const says = (words: string, where: string) => { const pieces = words.split(/\.{3}|…/).map(plain).filter(Boolean); return pieces.length > 0 && pieces.every((piece) => plain(where).includes(piece)); };
+    // Many texts name the situation in one line and what happens in the next. The result has to be in the line that announces it.
+    return !worse && lines.some((one) => says(input_words, one)) && says(result_words, text) && (!flight || canPromise(text, flight)) ? line : 0;
   });
   if (named.length < 2 || named.some((line) => !lines[line - 1])) return 0;
   return named.sort((a, b) => named.filter((one) => one === b).length - named.filter((one) => one === a).length)[0];

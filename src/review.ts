@@ -50,6 +50,8 @@ export function plainTitle({ effect, example, seeded }: Pick<Difference, "effect
   return seeded ? `${title}, in some runs only` : title;
 }
 
+/** How long the review waits for the strongest free model. Less is quicker in front of people, and misses a few breaks. */
+const SCOUT_SECONDS = Number(process.env.TWO_RAVENS_SCOUT_SECONDS ?? 240);
 /** In front of a script whose result depends on it. Without this line somebody runs it, sees nothing and stops believing us. */
 export const SEEDED = "# Only shows in some runs, because it depends on Python's hash seed. Run it with PYTHONHASHSEED=1\n";
 
@@ -217,7 +219,7 @@ export async function runReview(folder: ReviewFolder, options: ReviewOptions): P
     const sendScout = () => (scouting ??= folder.once("huginn-scout", async () => {
       const paid = paidScout();
       let clock: NodeJS.Timeout | undefined;
-      const late = new Promise<never>((_, reject) => { clock = setTimeout(() => reject(new Error("no answer within four minutes")), 240_000); });
+      const late = new Promise<never>((_, reject) => { clock = setTimeout(() => reject(new Error(`no answer within ${SCOUT_SECONDS} seconds`)), SCOUT_SECONDS * 1000); });
       return { trials: await Promise.race([paid ? scout(material, paid) : askTrials("huginn-scout", material, trace), late]).finally(() => clearTimeout(clock)).catch((error: unknown) => {
         say(`Nobody was free to look for the likeliest breaks: ${cut(error instanceof Error ? error.message : String(error), 160)}`);
         return [];
