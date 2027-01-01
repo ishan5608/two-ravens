@@ -143,6 +143,23 @@ but filed it under small or announced differences.
 The clean change that raised an alarm fails only with a made-up parser object. The announced change that counts as wrong raised a real
 defect: a new option of the library failed on every use.
 
+### Against a plain AI reviewer
+
+The same pull requests and the first of our free models (Gemini 3.5 Flash-Lite, January 1), but one question and nothing run: "which
+changes does the text not announce?" We asked it twice: once to report only what it's sure of, once to report whatever is most likely.
+Its examples were then run, to grade it. One that didn't work went back once with the error. In the careful round two still didn't show
+what they meant, and we corrected them by hand in its favour.
+
+| | Plain, careful | Plain, bold | Two Ravens |
+| --- | --- | --- | --- |
+| Known regression found | 4 of 15 | 5 of 15 | 10 of 15 |
+| Clean change, nothing raised | 5 of 6 | 3 of 6 | 5 of 6 |
+| Announced change, nothing else raised | 2 of 3 | 0 of 3 | 2 of 3 |
+| **Right** | **11 of 24** | **8 of 24** | **17 of 24** |
+
+It asks one question where Two Ravens asks dozens, so it's far cheaper. And it found one regression that Two Ravens filed under small
+differences. These are the development cases, so the comparison flatters Two Ravens. `node src/plain.ts` repeats it, `--bold` the second version.
+
 ## Limits
 
 - Python only, and only what can run without a network, a database or a compiler.
